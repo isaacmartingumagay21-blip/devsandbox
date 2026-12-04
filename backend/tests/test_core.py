@@ -466,3 +466,60 @@ def test_stage_deliverable_scoring_and_persistence():
         get_r = client.get(f"/api/intern/sessions/{sess_id}", headers=stu_headers)
         assert get_r.status_code == 200
         assert get_r.json()["stage_deliverables"]["模糊需求澄清"]["content"] == spec_text
+
+
+def test_layered_memory_consolidation_rbac_multihop_and_sop():
+    from app.database import db_session
+    from app.engine.memory_engine import (
+        consolidate_session_to_sop,
+        query_layered_memory,
+        upsert_norm_with_consolidation,
+    )
+
+    init_db()
+
+    # 1. RBAC blocks enterprise_only norm for intern, allows for enterprise
+    intern_res = query_layered_memory("核心生产双活主库 db-prod-master 切换阈值是多少？", role="intern")
+    assert intern_res["blocked_restricted_count"] >= 1
+    assert all(it["code"] != "INTERNAL-DB-01" for it in intern_res["matched_items"])
+
+    ent_res = query_layered_memory("核心生产双活主库 db-prod-master 切换阈值是多少？", role="enterprise")
+    assert any(it["code"] == "INTERNAL-DB-01" for it in ent_res["matched_items"])
+
+    # 2. Cross-modal multi-hop graph resolves code symbol -> domain -> incident -> norm
+    hop_res = query_layered_memory("修改 app/service.py::claim_coupon 会关联什么事故和规范？", role="intern")
+    assert hop_res["route"] == "semantic_graph"
+    assert any("INC-2025-1112" in p for p in hop_res["graph_paths"])
+    assert any("CWE-362" in it["code"] for it in hop_res["matched_items"])
+
+    # 3. Write-time conflict consolidation archives superseded norm rather than blindly overwriting
+    res_up = upsert_norm_with_consolidation(
+        code="CWE-532-REV",
+        title="2026 订单日志手机号强制四位掩码规范",
+        category="安全合规",
+        severity="redline",
+        is_redline=True,
+        content="所有订单查询日志禁止明文记录 11 位手机号，统一脱敏为 138****5678 格式。",
+        access_role="all",
+    )
+    assert res_up["consolidation_action"] in ("supersede_conflict", "revise")
+    assert res_up["supersedes_code"] != ""
+
+    with db_session() as conn:
+        sup_row = conn.execute(
+            "SELECT status FROM enterprise_norms WHERE code = ?",
+            (res_up["supersedes_code"],),
+        ).fetchone()
+        assert sup_row is not None and sup_row["status"] == "superseded"
+
+    # 4. Approved session -> procedural SOP consolidation
+    with TestClient(app) as client:
+        ent_login = client.post("/api/auth/login", json={"username": "enterprise", "password": "123456"})
+        ent_headers = {"Authorization": f"Bearer {ent_login.json()['token']}"}
+        stu_login = client.post("/api/auth/login", json={"username": "student", "password": "123456"})
+        stu_headers = {"Authorization": f"Bearer {stu_login.json()['token']}"}
+        s_r = client.post("/api/intern/sessions", headers=stu_headers, json={"task_id": "task_default_concurrency"})
+        sid = s_r.json()["session_id"]
+        sop_r = client.post(f"/api/enterprise/reports/{sid}/consolidate-sop", headers=ent_headers)
+        assert sop_r.status_code == 200
+        assert len(sop_r.json()["steps"]) == 4

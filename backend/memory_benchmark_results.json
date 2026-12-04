@@ -1,0 +1,56 @@
+{
+  "n_cases": 20,
+  "arms": [
+    {
+      "arm_key": "arm1",
+      "arm_name": "基线 1：普通扁平检索（无状态过滤/无归并/无权限）",
+      "n_cases": 20,
+      "overall_accuracy": 0.35,
+      "citation_accuracy": 0.0,
+      "conflict_accuracy": 0.25,
+      "rbac_block_rate": 0.0,
+      "avg_latency_ms": 5.11,
+      "category_accuracy": {
+        "显式标废冲突": 0.25,
+        "隐式新旧冲突": 0.25,
+        "跨时间历史回溯": 1.0,
+        "跨模态多跳推理": 0.0,
+        "有序SOP与越权拦截": 0.25
+      }
+    },
+    {
+      "arm_key": "arm2",
+      "arm_name": "基线 2：最强简单基线（status='active' 过滤 + 权限过滤）",
+      "n_cases": 20,
+      "overall_accuracy": 0.35,
+      "citation_accuracy": 0.0,
+      "conflict_accuracy": 0.375,
+      "rbac_block_rate": 1.0,
+      "avg_latency_ms": 4.51,
+      "category_accuracy": {
+        "显式标废冲突": 0.5,
+        "隐式新旧冲突": 0.25,
+        "跨时间历史回溯": 0.5,
+        "跨模态多跳推理": 0.0,
+        "有序SOP与越权拦截": 0.5
+      }
+    },
+    {
+      "arm_key": "arm3",
+      "arm_name": "基线 3：DevSandbox 三层工程记忆（写入归并+图谱+SOP+强引用）",
+      "n_cases": 20,
+      "overall_accuracy": 0.9,
+      "citation_accuracy": 1.0,
+      "conflict_accuracy": 0.75,
+      "rbac_block_rate": 1.0,
+      "avg_latency_ms": 4.81,
+      "category_accuracy": {
+        "显式标废冲突": 0.75,
+        "隐式新旧冲突": 0.75,
+        "跨时间历史回溯": 1.0,
+        "跨模态多跳推理": 1.0,
+        "有序SOP与越权拦截": 1.0
+      }
+    }
+  ]
+}

@@ -67,10 +67,25 @@ export const api = {
       method: "POST",
       body: JSON.stringify(payload),
     }),
+  checkNormConflict: (payload) =>
+    request("/enterprise/norms/check-conflict", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
   createNorm: (payload) =>
     request("/enterprise/norms", {
       method: "POST",
       body: JSON.stringify(payload),
+    }),
+  getMemoryOverview: () => request("/enterprise/memory/overview"),
+  queryMemory: (payload) =>
+    request("/enterprise/memory/query", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  consolidateSessionSop: (sessionId) =>
+    request(`/enterprise/reports/${sessionId}/consolidate-sop`, {
+      method: "POST",
     }),
   getTasks: () => request("/enterprise/tasks"),
   createTask: (payload) =>

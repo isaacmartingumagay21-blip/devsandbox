@@ -12,9 +12,21 @@ from app.data.labs import GOLDEN_LABS, PROJECT_STATE_PIPELINES
 from app.database import db_session, new_id, utc_now_iso
 from app.engine.agents import compute_unified_diff
 from app.engine.auth import get_current_user, require_enterprise
+from app.engine.memory_engine import (
+    analyze_norm_conflict,
+    consolidate_session_to_sop,
+    get_memory_overview,
+    query_layered_memory,
+    upsert_norm_with_consolidation,
+)
 from app.engine.sanitizer import sanitize_text
 from app.engine.scoring import generate_certificate_fingerprint
-from app.schemas import CreateTaskRequest, NormPreviewRequest, SupervisorDecisionRequest
+from app.schemas import (
+    CreateTaskRequest,
+    MemoryQueryRequest,
+    NormPreviewRequest,
+    SupervisorDecisionRequest,
+)
 
 router = APIRouter(prefix="/api/enterprise", tags=["enterprise"])
 
@@ -22,7 +34,12 @@ router = APIRouter(prefix="/api/enterprise", tags=["enterprise"])
 @router.get("/baselines")
 def get_baselines(_user: Dict = Depends(get_current_user)) -> Dict:
     with db_session() as conn:
-        norms = [dict(r) for r in conn.execute("SELECT * FROM enterprise_norms ORDER BY is_custom ASC, code ASC").fetchall()]
+        norms = [
+            dict(r)
+            for r in conn.execute(
+                "SELECT * FROM enterprise_norms ORDER BY status ASC, is_custom ASC, effective_date DESC, code ASC"
+            ).fetchall()
+        ]
     for n in norms:
         n["is_redline"] = bool(n["is_redline"])
         n["is_custom"] = bool(n["is_custom"])
@@ -35,43 +52,48 @@ def get_baselines(_user: Dict = Depends(get_current_user)) -> Dict:
 
 @router.post("/norms/preview-sanitize")
 def preview_sanitize(req: NormPreviewRequest, _user: Dict = Depends(require_enterprise)) -> Dict:
-    res = sanitize_text(req.content)
-    return res
+    return sanitize_text(req.content)
+
+
+@router.post("/norms/check-conflict")
+def check_norm_conflict(req: NormPreviewRequest, _user: Dict = Depends(require_enterprise)) -> Dict:
+    sanitized = sanitize_text(req.content)
+    with db_session() as conn:
+        existing = [dict(r) for r in conn.execute("SELECT * FROM enterprise_norms").fetchall()]
+    conflict = analyze_norm_conflict(req.code, req.title, sanitized["sanitized_text"], existing)
+    target = conflict["target_norm"]
+    return {
+        **sanitized,
+        "action": conflict["action"],
+        "next_version": conflict["next_version"],
+        "reason": conflict["reason"],
+        "target_norm_code": f"{target['code']}@{target.get('version', 'v1.0')}" if target else None,
+        "target_norm_title": target["title"] if target else None,
+    }
 
 
 @router.post("/norms")
 def create_custom_norm(req: NormPreviewRequest, _user: Dict = Depends(require_enterprise)) -> Dict:
-    sanitized = sanitize_text(req.content)
-    norm_id = new_id("norm")
-    code = req.code.strip().upper()
-    with db_session() as conn:
-        existing = conn.execute("SELECT id FROM enterprise_norms WHERE code = ?", (code,)).fetchone()
-        if existing:
-            raise HTTPException(status_code=400, detail=f"规范编号 `{code}` 已存在，请使用新的自定义编号。")
-        conn.execute(
-            """
-            INSERT INTO enterprise_norms
-            (id, title, category, code, severity, content, is_redline, is_custom, created_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?)
-            """,
-            (
-                norm_id,
-                req.title.strip(),
-                req.category.strip(),
-                code,
-                "redline" if req.is_redline else req.severity,
-                sanitized["sanitized_text"],
-                1 if req.is_redline else 0,
-                utc_now_iso(),
-            ),
-        )
-    return {
-        "id": norm_id,
-        "code": code,
-        "sanitized_content": sanitized["sanitized_text"],
-        "replacements_count": sanitized["replacements_count"],
-        "detections": sanitized["detections"],
-    }
+    return upsert_norm_with_consolidation(
+        code=req.code,
+        title=req.title,
+        category=req.category,
+        severity=req.severity,
+        is_redline=req.is_redline,
+        content=req.content,
+        access_role=req.access_role,
+        effective_date=req.effective_date,
+    )
+
+
+@router.get("/memory/overview")
+def memory_overview(_user: Dict = Depends(require_enterprise)) -> Dict:
+    return get_memory_overview(role="enterprise")
+
+
+@router.post("/memory/query")
+def memory_query(req: MemoryQueryRequest, _user: Dict = Depends(require_enterprise)) -> Dict:
+    return query_layered_memory(query=req.query, role=req.role, query_type=req.query_type)
 
 
 @router.get("/tasks")
@@ -297,6 +319,14 @@ def submit_supervisor_decision(
             (req.decision, req.note.strip(), utc_now_iso(), session_id),
         )
     return {"session_id": session_id, "supervisor_decision": req.decision, "supervisor_note": req.note.strip()}
+
+
+@router.post("/reports/{session_id}/consolidate-sop")
+def api_consolidate_sop(session_id: str, _user: Dict = Depends(require_enterprise)) -> Dict:
+    try:
+        return consolidate_session_to_sop(session_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
 
 
 @router.get("/roi-telemetry")

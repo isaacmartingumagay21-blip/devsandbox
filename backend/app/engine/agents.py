@@ -12,20 +12,25 @@ from app.engine.specialist_agents import run_multi_agent_review
 
 
 def build_static_norm_prefix() -> str:
-    """Build a deterministic, 100% static system prompt prefix from enterprise_norms (sorted by code)."""
+    """Build a deterministic, static system prompt prefix from active student-visible norms (Prefix Caching)."""
     with db_session() as conn:
         rows = conn.execute(
-            "SELECT code, title, category, severity, content FROM enterprise_norms ORDER BY code ASC"
+            """
+            SELECT code, title, category, severity, version, content
+            FROM enterprise_norms
+            WHERE status = 'active' AND access_role = 'all'
+            ORDER BY code ASC
+            """
         ).fetchall()
 
     lines = [
-        "你是【职境工坊 DevSandbox】企业研发实训与交付验收多智能体系统，必须严格遵循以下企业工程与安全规范。",
-        "所有输出均须使用客观、简洁、可验证的工程语言，并在需要结构化返回时严格输出合法 json 对象。",
-        "=== 企业研发规范知识库（权威基线）===",
+        "你是【职境工坊 DevSandbox】企业研发实训与交付验收多智能体系统，必须严格遵循以下当前生效的企业工程与安全规范。",
+        "所有输出均须使用客观、简洁、可验证的工程语言，引用规范时附带 `[编号@版本号]`，并在需要结构化返回时严格输出合法 json 对象。",
+        "=== 当前生效企业研发规范知识库（权威基线）===",
     ]
     for r in rows:
         tag = "红线一票否决" if r["severity"] == "redline" else "常规工程规范"
-        lines.append(f"- [{r['code']}] ({tag} · {r['category']}) {r['title']}：{r['content']}")
+        lines.append(f"- [{r['code']}@{r['version']}] ({tag} · {r['category']}) {r['title']}：{r['content']}")
     lines.append("=== 规范知识库结束 ===")
     return "\n".join(lines)
 

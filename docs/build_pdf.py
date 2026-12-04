@@ -210,6 +210,24 @@ def build() -> None:
     links = _load_json(DOCS_DIR / "links.json", {})
     bench = _load_json(BACKEND_DIR / "benchmark_results.json", {"arms": []})
     arms = bench.get("arms", [])
+    mem_bench = _load_json(BACKEND_DIR / "memory_benchmark_results.json", {"arms": []})
+    mem_arms = mem_bench.get("arms", [])
+
+    mem_bench_rows = ""
+    for m in mem_arms:
+        cats = m.get("category_accuracy", {})
+        mem_bench_rows += f"""
+        <tr>
+          <td><strong>{_esc(m['arm_name'])}</strong></td>
+          <td class="num">{m['overall_accuracy']*100:.1f}%</td>
+          <td class="num">{m['conflict_accuracy']*100:.1f}%</td>
+          <td class="num">{cats.get('跨时间历史回溯', 0)*100:.1f}%</td>
+          <td class="num">{cats.get('跨模态多跳推理', 0)*100:.1f}%</td>
+          <td class="num">{m['citation_accuracy']*100:.1f}%</td>
+          <td class="num">{m['rbac_block_rate']*100:.1f}%</td>
+          <td class="num">{m['avg_latency_ms']:.2f} ms</td>
+        </tr>
+        """
 
     bench_rows = ""
     for a in arms:
@@ -698,7 +716,36 @@ def build() -> None:
   (3) <strong>真实三层降本增效</strong>：0 词元门禁在 1ms、¥0 成本下直接拦截 4 例违规样本，静态规范前缀跑出 <strong>39.8%（10,368 Tokens）真实缓存命中率</strong>，综合费用比 Arm 2 降低 <strong>29.6%</strong>、平均耗时提速 <strong>50.3%</strong>。
 </div>
 
-<h3>3.3 系统界面展示与实机验证导览</h3>
+<h3>3.3 三层工程记忆与新旧冲突消解对照实验（n=20）</h3>
+<p>
+  针对“AI Coding 易照抄废止规范、跨模块影响漏判、高密规范越权泄露”三类工程痛点，基于 20 道覆盖显式标废冲突、隐式新旧冲突（旧文未改状态）、跨时间回溯、跨模态多跳（代码↔业务域↔事故↔红线）、有序 SOP 与越权拦截的测试集（脚本 <code>backend/scripts/run_memory_benchmark.py</code>）开展三组对比实测：
+</p>
+
+<table>
+  <thead>
+    <tr>
+      <th>实验组别</th>
+      <th class="num">总准确率</th>
+      <th class="num">冲突处理<br/>正确率</th>
+      <th class="num">历史演进<br/>回溯</th>
+      <th class="num">跨模态<br/>多跳推理</th>
+      <th class="num">强制版本<br/>引用率</th>
+      <th class="num">越权拦截率</th>
+      <th class="num">平均耗时</th>
+    </tr>
+  </thead>
+  <tbody>
+    {mem_bench_rows}
+  </tbody>
+</table>
+
+<div class="callout callout-info">
+  <strong>对强基线（Arm 2）的诚实对比：</strong>
+  (1) 当旧文档已被人工显式标注 <code>superseded</code> 且涉及越权访问时，简单元数据+权限过滤（Arm 2）已可达到 <strong>100.0% 越权拦截率</strong> 与 50.0% 显式冲突命中；但因过滤掉历史版本，其跨时间回溯准确率反从 100.0% 降至 50.0%，且对无人手动改状态的<strong>隐式新旧冲突</strong>（25.0%）、<strong>跨模态多跳</strong>（0.0%）与<strong>有序 SOP</strong> 仍无能为力；
+  (2) 本系统（Arm 3）通过<strong>写入时自动冲突归并 + 三层分层路由 + 强制 <code>[编号@版本号]</code> 引用</strong>，在 <strong>4.81 ms</strong> 内将 20 题总准确率提升至 <strong>90.0%</strong>、引用率与越权拦截率均达 <strong>100.0%</strong>（尚有 2 道复杂口语冲突表述存在召回排序误差，已作为后续语料优化项留痕）。
+</div>
+
+<h3>3.4 系统界面展示与实机验证导览</h3>
 {screenshots_html}
 
 <!-- ==================== 4. 运营计划 ==================== -->
@@ -748,7 +795,8 @@ def build() -> None:
   <ol style="margin:0; padding-left:18px;">
     <li><strong>隔离安全边界</strong>：当前本地原型采用 <strong>AST 静态预检 + 受限进程隔离 + 5 秒超时熔断 + 临时克隆库</strong> 轻量机制，尚未部署操作系统级容器隔离；生产上线前必须迁移至 Docker / gVisor 或微虚拟机沙盒。</li>
     <li><strong>防代写核验局限</strong>：限时 90 秒追问 + <code>onPaste</code> 监测可显著抬高外部 AI 无脑代写门槛，但纯文本远程考核仍受物理拍屏等外部因素限制，因此产品定位明确为“AI 辅助筛查 + 企业主管 3 分钟人工终审拍板”。</li>
-    <li><strong>实验规模说明</strong>：本文 <code>n=20</code> 对照实验为原型期初步实证基线，尚需在后续试点中持续纳入更多真实人类开发者提交代码做大样本验证。</li>
+    <li><strong>实验规模说明</strong>：本文两次 <code>n=20</code> 对照实验均为原型期初步实证基线，尚需在后续试点中持续纳入更多真实人类开发者提交代码与复杂企业语料做大样本验证。</li>
+    <li><strong>三层记忆实现与演进边界</strong>：当前原型已在 SQLite 中真实落地<strong>情景版本时间线、写入冲突检测归并、跨模态异构关联图谱（补充 AST 静态分析之外的业务/事故依赖）、有序排障 SOP 沉淀及严格角色权限过滤</strong>；后续面向万级多仓库企业语料将平滑扩展为向量+图数据库混合检索引擎与 Git Webhook 自动增量同步。</li>
     <li><strong>存证与生态接口状态</strong>：当前生成本地确定性 SHA-256 指纹与标准存证 JSON 载荷并预留“人民链”开放接口，尚未执行正式链上交易；DeepSeek API 已通过 OpenAI 协议封装，可平滑切换至人民词元工厂网关。</li>
   </ol>
 </div>

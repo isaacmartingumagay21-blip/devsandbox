@@ -24,6 +24,14 @@ class NormPreviewRequest(BaseModel):
     severity: str = "warning"
     is_redline: bool = False
     content: str
+    access_role: str = Field(default="all", pattern="^(all|enterprise_only)$")
+    effective_date: Optional[str] = None
+
+
+class MemoryQueryRequest(BaseModel):
+    query: str = Field(..., min_length=1)
+    role: str = Field(default="intern", pattern="^(intern|enterprise)$")
+    query_type: str = Field(default="auto")
 
 
 class CreateTaskRequest(BaseModel):

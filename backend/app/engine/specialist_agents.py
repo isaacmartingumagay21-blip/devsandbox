@@ -39,19 +39,16 @@ def _run_security_specialist(
     total_lines = max(1, len(lines))
 
     def search_enterprise_norms(keyword: str = "CWE") -> Dict:
-        kw = f"%{(keyword or 'CWE').strip()}%"
-        with db_session() as conn:
-            rows = conn.execute(
-                """
-                SELECT code, title, severity, content
-                FROM enterprise_norms
-                WHERE code LIKE ? OR title LIKE ? OR content LIKE ? OR category LIKE ?
-                ORDER BY is_redline DESC, code ASC
-                LIMIT 5
-                """,
-                (kw, kw, kw, kw),
-            ).fetchall()
-        return {"matched_norms": [dict(r) for r in rows]}
+        from app.engine.memory_engine import query_layered_memory
+
+        res = query_layered_memory(keyword or "CWE", role="intern", query_type="auto")
+        return {
+            "route": res["route"],
+            "matched_norms": res["matched_items"],
+            "graph_paths": res["graph_paths"],
+            "citations": res["citations"],
+            "blocked_restricted_count": res["blocked_restricted_count"],
+        }
 
     def scan_sql_and_pii_ast() -> Dict:
         findings = []
