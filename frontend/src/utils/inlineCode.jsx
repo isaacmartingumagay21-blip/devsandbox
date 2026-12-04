@@ -2,7 +2,7 @@ import React from "react";
 
 /**
  * Lightweight inline Markdown backtick (`code`) renderer.
- * Avoids heavy Markdown dependencies while eliminating raw backticks in UI copy.
+ * Styled as crisp neutral code tokens without hue clutter.
  */
 export function renderInlineCode(text, codeClassName = "") {
   if (text === null || text === undefined) return "";
@@ -17,7 +17,7 @@ export function renderInlineCode(text, codeClassName = "") {
           key={idx}
           className={
             codeClassName ||
-            "mx-0.5 rounded bg-slate-100 px-1.5 py-0.5 font-mono text-[0.9em] text-indigo-700"
+            "mx-0.5 rounded border border-neutral-200 bg-neutral-100 px-1.5 py-0.5 font-mono text-[0.88em] text-neutral-900"
           }
         >
           {part.slice(1, -1)}

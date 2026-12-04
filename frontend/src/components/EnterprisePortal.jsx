@@ -548,7 +548,7 @@ export default function EnterprisePortal({
                       <div className="mt-1 truncate text-slate-600">{rep.task_title}</div>
                       <div className="mt-2 flex flex-wrap items-center gap-1.5">
                         <span
-                          className={`rounded-full px-2 py-0.5 text-[11px] font-semibold ${
+                          className={`rounded-md px-2 py-0.5 text-[11px] font-medium ${
                             rep.delivery_ready
                               ? "bg-emerald-100 text-emerald-800"
                               : "bg-rose-100 text-rose-800"
@@ -556,7 +556,7 @@ export default function EnterprisePortal({
                         >
                           {rep.delivery_ready ? "可交付" : "未达标/阻断"}
                         </span>
-                        <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[11px] text-slate-600">
+                        <span className="rounded-md bg-neutral-100 px-2 py-0.5 text-[11px] text-neutral-600">
                           {rep.supervisor_decision === "approved"
                             ? "已准予交付"
                             : rep.supervisor_decision === "rejected"
@@ -628,7 +628,7 @@ export default function EnterprisePortal({
                       {reportDetail.delivery_gate?.status_label || "尚未完成提交验收"}
                     </span>
                   </div>
-                  <span className="font-mono text-base font-extrabold">
+                  <span className="font-mono text-base font-semibold tabular-nums">
                     {reportDetail.latest_score ?? "--"} 分（及格线 {reportDetail.pass_score}）
                   </span>
                 </div>

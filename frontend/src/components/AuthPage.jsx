@@ -4,7 +4,6 @@ import {
   GraduationCap,
   Lock,
   LogIn,
-  ShieldCheck,
   Terminal,
   User,
   UserPlus,
@@ -55,38 +54,38 @@ export default function AuthPage({ status, onAuthenticated }) {
   };
 
   return (
-    <div className="flex min-h-screen flex-col items-center justify-center bg-gradient-to-br from-slate-50 via-indigo-50/40 to-slate-100 p-4">
-      <div className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-7 shadow-xl">
-        {/* Brand Header */}
+    <div className="flex min-h-screen flex-col items-center justify-center bg-[#fafafa] p-6">
+      <div className="w-full max-w-[420px] rounded-2xl border border-neutral-200 bg-white p-6 shadow-[0_1px_3px_rgba(0,0,0,0.04)]">
+        {/* Flat Product Mark */}
         <div className="flex items-center gap-3">
-          <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-indigo-600 text-white shadow-sm">
-            <Terminal className="h-6 w-6" />
+          <div className="flex h-10 w-10 items-center justify-center rounded-lg bg-neutral-900 text-white">
+            <Terminal className="h-5 w-5" strokeWidth={1.6} />
           </div>
           <div>
-            <h1 className="text-xl font-extrabold tracking-tight text-slate-900">
+            <h1 className="text-lg font-semibold text-neutral-900">
               职境工坊 DevSandbox
             </h1>
-            <p className="text-xs text-slate-500">
-              {status?.engine_mode_label || "多智能体企业岗位实训与交付验收 OPC 平台"}
+            <p className="text-xs text-neutral-500">
+              企业研发实训与交付验收系统
             </p>
           </div>
         </div>
 
-        {/* Mode Switcher */}
-        <div className="mt-6 grid grid-cols-2 gap-1 rounded-xl bg-slate-100 p-1">
+        {/* Quiet Mode Switcher */}
+        <div className="mt-6 grid grid-cols-2 gap-1 rounded-lg bg-neutral-100 p-1">
           <button
             type="button"
             onClick={() => {
               setMode("login");
               setError("");
             }}
-            className={`inline-flex items-center justify-center gap-1.5 rounded-lg py-2 text-sm font-bold transition ${
+            className={`inline-flex items-center justify-center gap-1.5 rounded-md py-2 text-xs font-medium transition-colors ${
               mode === "login"
-                ? "bg-white text-slate-900 shadow-sm"
-                : "text-slate-600 hover:text-slate-900"
+                ? "bg-white text-neutral-900 shadow-[0_1px_2px_rgba(0,0,0,0.06)]"
+                : "text-neutral-600 hover:text-neutral-900"
             }`}
           >
-            <LogIn className="h-4 w-4 text-indigo-600" />
+            <LogIn className="h-3.5 w-3.5" strokeWidth={1.6} />
             账号登录
           </button>
           <button
@@ -97,13 +96,13 @@ export default function AuthPage({ status, onAuthenticated }) {
               setPassword("");
               setError("");
             }}
-            className={`inline-flex items-center justify-center gap-1.5 rounded-lg py-2 text-sm font-bold transition ${
+            className={`inline-flex items-center justify-center gap-1.5 rounded-md py-2 text-xs font-medium transition-colors ${
               mode === "register"
-                ? "bg-white text-slate-900 shadow-sm"
-                : "text-slate-600 hover:text-slate-900"
+                ? "bg-white text-neutral-900 shadow-[0_1px_2px_rgba(0,0,0,0.06)]"
+                : "text-neutral-600 hover:text-neutral-900"
             }`}
           >
-            <UserPlus className="h-4 w-4 text-emerald-600" />
+            <UserPlus className="h-3.5 w-3.5" strokeWidth={1.6} />
             新用户注册
           </button>
         </div>
@@ -111,82 +110,88 @@ export default function AuthPage({ status, onAuthenticated }) {
         <form onSubmit={handleSubmit} className="mt-5 space-y-4">
           {mode === "register" && (
             <div>
-              <label className="mb-1.5 block text-xs font-bold text-slate-700">
-                请选择你的身份角色
+              <label className="mb-1.5 block text-xs font-medium text-neutral-700">
+                选择身份角色
               </label>
-              <div className="grid grid-cols-2 gap-2.5">
+              <div className="grid grid-cols-2 gap-2">
                 <button
                   type="button"
                   onClick={() => setRole("intern")}
-                  className={`flex flex-col items-start rounded-xl border p-3 text-left transition ${
+                  className={`flex flex-col items-start rounded-xl border p-3 text-left transition-colors ${
                     role === "intern"
-                      ? "border-indigo-500 bg-indigo-50/70 ring-2 ring-indigo-100"
-                      : "border-slate-200 hover:border-slate-300"
+                      ? "border-neutral-900 bg-neutral-50"
+                      : "border-neutral-200 hover:border-neutral-300"
                   }`}
                 >
                   <GraduationCap
-                    className={`h-5 w-5 ${
-                      role === "intern" ? "text-indigo-600" : "text-slate-400"
+                    className={`h-4 w-4 ${
+                      role === "intern" ? "text-neutral-900" : "text-neutral-400"
                     }`}
+                    strokeWidth={1.6}
                   />
-                  <span className="mt-1.5 text-sm font-bold text-slate-900">
+                  <span className="mt-2 text-xs font-semibold text-neutral-900">
                     学生 / 实习生
                   </span>
-                  <span className="text-xs text-slate-500">进入实训工坊做题与排障</span>
+                  <span className="mt-0.5 text-[11px] text-neutral-500">
+                    进入工作台排障与开发
+                  </span>
                 </button>
                 <button
                   type="button"
                   onClick={() => setRole("enterprise")}
-                  className={`flex flex-col items-start rounded-xl border p-3 text-left transition ${
+                  className={`flex flex-col items-start rounded-xl border p-3 text-left transition-colors ${
                     role === "enterprise"
-                      ? "border-emerald-500 bg-emerald-50/70 ring-2 ring-emerald-100"
-                      : "border-slate-200 hover:border-slate-300"
+                      ? "border-neutral-900 bg-neutral-50"
+                      : "border-neutral-200 hover:border-neutral-300"
                   }`}
                 >
                   <Briefcase
-                    className={`h-5 w-5 ${
-                      role === "enterprise" ? "text-emerald-600" : "text-slate-400"
+                    className={`h-4 w-4 ${
+                      role === "enterprise" ? "text-neutral-900" : "text-neutral-400"
                     }`}
+                    strokeWidth={1.6}
                   />
-                  <span className="mt-1.5 text-sm font-bold text-slate-900">
+                  <span className="mt-2 text-xs font-semibold text-neutral-900">
                     企业主管 / HR
                   </span>
-                  <span className="text-xs text-slate-500">发题配置、终审签批与 ROI</span>
+                  <span className="mt-0.5 text-[11px] text-neutral-500">
+                    发布任务与验收审核
+                  </span>
                 </button>
               </div>
             </div>
           )}
 
           <div>
-            <label className="mb-1 block text-xs font-bold text-slate-700">
+            <label className="mb-1.5 block text-xs font-medium text-neutral-700">
               登录账号
             </label>
             <div className="relative">
-              <User className="absolute left-3 top-2.5 h-4 w-4 text-slate-400" />
+              <User className="absolute left-3 top-2.5 h-4 w-4 text-neutral-400" strokeWidth={1.6} />
               <input
                 type="text"
                 required
                 value={username}
                 onChange={(e) => setUsername(e.target.value)}
-                placeholder="请输入用户名"
-                className="w-full rounded-xl border border-slate-300 py-2 pl-9 pr-3 text-sm focus:border-indigo-500 focus:outline-none"
+                placeholder="输入用户名"
+                className="w-full rounded-lg border border-neutral-300 py-2 pl-9 pr-3 text-sm text-neutral-900 focus:border-neutral-900 focus:outline-none"
               />
             </div>
           </div>
 
           <div>
-            <label className="mb-1 block text-xs font-bold text-slate-700">
+            <label className="mb-1.5 block text-xs font-medium text-neutral-700">
               密码
             </label>
             <div className="relative">
-              <Lock className="absolute left-3 top-2.5 h-4 w-4 text-slate-400" />
+              <Lock className="absolute left-3 top-2.5 h-4 w-4 text-neutral-400" strokeWidth={1.6} />
               <input
                 type="password"
                 required
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
-                placeholder="请输入密码（至少 4 位）"
-                className="w-full rounded-xl border border-slate-300 py-2 pl-9 pr-3 text-sm focus:border-indigo-500 focus:outline-none"
+                placeholder="输入密码（至少 4 位）"
+                className="w-full rounded-lg border border-neutral-300 py-2 pl-9 pr-3 text-sm text-neutral-900 focus:border-neutral-900 focus:outline-none"
               />
             </div>
           </div>
@@ -194,7 +199,7 @@ export default function AuthPage({ status, onAuthenticated }) {
           {mode === "register" && (
             <div className="grid grid-cols-2 gap-2.5">
               <div>
-                <label className="mb-1 block text-xs font-bold text-slate-700">
+                <label className="mb-1 block text-xs font-medium text-neutral-700">
                   显示姓名
                 </label>
                 <input
@@ -202,27 +207,27 @@ export default function AuthPage({ status, onAuthenticated }) {
                   required
                   value={displayName}
                   onChange={(e) => setDisplayName(e.target.value)}
-                  placeholder={role === "intern" ? "如：张同学" : "如：王主管"}
-                  className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm focus:border-indigo-500 focus:outline-none"
+                  placeholder={role === "intern" ? "张同学" : "王主管"}
+                  className="w-full rounded-lg border border-neutral-300 px-3 py-2 text-sm focus:border-neutral-900 focus:outline-none"
                 />
               </div>
               <div>
-                <label className="mb-1 block text-xs font-bold text-slate-700">
-                  {role === "intern" ? "院校/专业" : "企业/部门"}
+                <label className="mb-1 block text-xs font-medium text-neutral-700">
+                  {role === "intern" ? "院校与专业" : "企业与部门"}
                 </label>
                 <input
                   type="text"
                   value={orgName}
                   onChange={(e) => setOrgName(e.target.value)}
-                  placeholder={role === "intern" ? "如：计科23级" : "如：后端研发部"}
-                  className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm focus:border-indigo-500 focus:outline-none"
+                  placeholder={role === "intern" ? "计科 23 级" : "后端研发部"}
+                  className="w-full rounded-lg border border-neutral-300 px-3 py-2 text-sm focus:border-neutral-900 focus:outline-none"
                 />
               </div>
             </div>
           )}
 
           {error && (
-            <div className="rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-semibold text-rose-800">
+            <div className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs font-medium text-red-700">
               {error}
             </div>
           )}
@@ -230,38 +235,43 @@ export default function AuthPage({ status, onAuthenticated }) {
           <button
             type="submit"
             disabled={loading}
-            className="w-full rounded-xl bg-indigo-600 py-2.5 text-sm font-bold text-white shadow-sm hover:bg-indigo-700 disabled:opacity-60"
+            className="w-full rounded-lg bg-neutral-900 py-2.5 text-sm font-medium text-white transition-colors hover:bg-neutral-800 disabled:opacity-60"
           >
             {loading
               ? "验证中..."
               : mode === "login"
-              ? "登录系统"
-              : "完成注册并进入"}
+              ? "登录"
+              : "注册并进入"}
           </button>
         </form>
 
-        {/* Quick-fill Demo Accounts */}
-        <div className="mt-5 rounded-xl border border-slate-200 bg-slate-50 p-3.5">
-          <div className="mb-2 flex items-center gap-1.5 text-xs font-bold text-slate-700">
-            <ShieldCheck className="h-4 w-4 text-indigo-600" />
-            演示体验账号（点击一键填入）：
+        {/* Quiet Demo Account Presets */}
+        <div className="mt-5 rounded-xl border border-neutral-200 bg-neutral-50 p-3">
+          <div className="mb-2 text-[11px] font-medium text-neutral-500">
+            预置演示账号（点击填入）
           </div>
           <div className="grid grid-cols-2 gap-2">
             <button
               type="button"
               onClick={() => quickFill("student", "123456")}
-              className="rounded-lg border border-indigo-200 bg-white px-2.5 py-2 text-left text-xs hover:bg-indigo-50"
+              className="flex items-start gap-2 rounded-lg border border-neutral-200 bg-white px-2.5 py-2 text-left text-xs transition-colors hover:border-neutral-300 hover:bg-neutral-50"
             >
-              <div className="font-bold text-indigo-800">🎓 学生账号</div>
-              <div className="font-mono text-slate-600">student / 123456</div>
+              <GraduationCap className="mt-0.5 h-3.5 w-3.5 shrink-0 text-neutral-500" strokeWidth={1.6} />
+              <div>
+                <div className="font-medium text-neutral-900">学生账号</div>
+                <div className="font-mono text-[11px] text-neutral-500">student / 123456</div>
+              </div>
             </button>
             <button
               type="button"
               onClick={() => quickFill("enterprise", "123456")}
-              className="rounded-lg border border-emerald-200 bg-white px-2.5 py-2 text-left text-xs hover:bg-emerald-50"
+              className="flex items-start gap-2 rounded-lg border border-neutral-200 bg-white px-2.5 py-2 text-left text-xs transition-colors hover:border-neutral-300 hover:bg-neutral-50"
             >
-              <div className="font-bold text-emerald-800">🏢 企业账号</div>
-              <div className="font-mono text-slate-600">enterprise / 123456</div>
+              <Briefcase className="mt-0.5 h-3.5 w-3.5 shrink-0 text-neutral-500" strokeWidth={1.6} />
+              <div>
+                <div className="font-medium text-neutral-900">企业账号</div>
+                <div className="font-mono text-[11px] text-neutral-500">enterprise / 123456</div>
+              </div>
             </button>
           </div>
         </div>

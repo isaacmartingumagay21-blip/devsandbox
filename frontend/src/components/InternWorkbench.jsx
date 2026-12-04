@@ -21,7 +21,6 @@ import {
   Send,
   ShieldAlert,
   ShieldCheck,
-  Sparkles,
   Terminal,
   User,
 } from "lucide-react";
@@ -464,103 +463,103 @@ export default function InternWorkbench({
     const stages = Object.keys(snap.stage_scores || {});
     return (
       <div className="space-y-4">
-        <div className="rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-900">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <span className="font-bold">
-              ⚠️ 当前显示：{snap.snapshot_notice} — {snap.label}
-            </span>
-            <button
-              onClick={() => setCertOpen(true)}
-              className="rounded-lg bg-amber-600 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-amber-700"
-            >
-              查看快照能力凭证
-            </button>
-          </div>
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-xs text-amber-900">
+          <span className="font-medium">
+            当前显示：{snap.snapshot_notice} — {snap.label}
+          </span>
+          <button
+            onClick={() => setCertOpen(true)}
+            className="rounded-lg bg-amber-700 px-3 py-1.5 text-xs font-medium text-white transition-colors hover:bg-amber-800"
+          >
+            查看快照能力凭证
+          </button>
         </div>
 
         <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
-          <div className="space-y-3 rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
-            <h3 className="flex items-center gap-2 text-base font-bold text-slate-900">
-              <Terminal className="h-4 w-4 text-indigo-600" />
+          <div className="space-y-3 rounded-xl border border-neutral-200 bg-white p-4">
+            <h3 className="flex items-center gap-2 text-sm font-semibold text-neutral-900">
+              <Terminal className="h-4 w-4 text-neutral-600" strokeWidth={1.6} />
               快照隔离压测结果
             </h3>
             <div
               className={`rounded-lg border p-3 font-mono text-xs leading-relaxed ${
                 snap.sandbox_summary?.passed
                   ? "border-emerald-200 bg-emerald-50 text-emerald-900"
-                  : "border-rose-200 bg-rose-50 text-rose-900"
+                  : "border-red-200 bg-red-50 text-red-900"
               }`}
             >
               {snap.sandbox_summary?.stdout}
             </div>
             <div className="space-y-2">
-              <div className="text-xs font-semibold text-slate-600">阶段加权得分：</div>
+              <div className="text-xs font-medium text-neutral-500">阶段加权得分</div>
               {stages.map((s) => (
-                <div key={s} className="flex items-center justify-between text-sm">
-                  <span className="text-slate-700">
-                    {s}（权重 {snap.stage_weights?.[s]}%）
+                <div key={s} className="flex items-center justify-between text-xs">
+                  <span className="text-neutral-700">
+                    {s}（{snap.stage_weights?.[s]}%）
                   </span>
-                  <span className="font-bold text-slate-900">{snap.stage_scores?.[s]} 分</span>
+                  <span className="font-mono font-semibold tabular-nums text-neutral-900">
+                    {snap.stage_scores?.[s]} 分
+                  </span>
                 </div>
               ))}
             </div>
           </div>
 
-          <div className="space-y-3 rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
-            <h3 className="flex items-center gap-2 text-base font-bold text-slate-900">
-              <ShieldAlert className="h-4 w-4 text-rose-600" />
-              双维透明体检单（快照）
+          <div className="space-y-3 rounded-xl border border-neutral-200 bg-white p-4">
+            <h3 className="flex items-center gap-2 text-sm font-semibold text-neutral-900">
+              <ShieldAlert className="h-4 w-4 text-neutral-600" strokeWidth={1.6} />
+              双维体检单（快照）
             </h3>
-            <div className="flex items-baseline justify-between rounded-lg bg-slate-50 p-3">
+            <div className="flex items-baseline justify-between rounded-lg bg-neutral-50 p-3">
               <div>
-                <div className="text-xs text-slate-500">综合加权得分</div>
-                <div className="text-2xl font-extrabold text-slate-900">
+                <div className="text-xs text-neutral-500">综合加权得分</div>
+                <div className="font-mono text-2xl font-semibold tabular-nums text-neutral-900">
                   {snap.weighted_score} 分
                 </div>
               </div>
               {snap.score_delta ? (
-                <span className="rounded-full bg-emerald-100 px-3 py-1 text-xs font-bold text-emerald-800">
+                <span className="rounded-md bg-emerald-100 px-2.5 py-1 font-mono text-xs font-medium tabular-nums text-emerald-800">
                   {snap.prev_score} → {snap.weighted_score} (+{snap.score_delta})
                 </span>
               ) : (
-                <span className="rounded-full bg-rose-100 px-3 py-1 text-xs font-bold text-rose-800">
-                  红线阻断不可交付
+                <span className="rounded-md bg-red-100 px-2.5 py-1 text-xs font-medium text-red-800">
+                  红线阻断
                 </span>
               )}
             </div>
             <div className="space-y-2 text-xs">
               {(snap.project_defects || []).map((d, i) => (
-                <div key={i} className="rounded-lg border border-slate-200 p-2.5">
-                  <div className="font-bold text-slate-900">
+                <div key={i} className="rounded-lg border border-neutral-200 p-2.5">
+                  <div className="font-medium text-neutral-900">
                     L{String(d.line).padStart(3, "0")} · [{d.rule_code}] {d.title}
                   </div>
-                  <p className="mt-1 text-slate-600">{renderInlineCode(d.plain_explanation)}</p>
+                  <p className="mt-1 text-neutral-600">{renderInlineCode(d.plain_explanation)}</p>
                 </div>
               ))}
             </div>
           </div>
 
-          <div className="space-y-3 rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
-            <h3 className="flex items-center gap-2 text-base font-bold text-slate-900">
-              <Cpu className="h-4 w-4 text-indigo-600" />
-              玻璃盒词元观测（快照）
+          <div className="space-y-3 rounded-xl border border-neutral-200 bg-white p-4">
+            <h3 className="flex items-center gap-2 text-sm font-semibold text-neutral-900">
+              <Cpu className="h-4 w-4 text-neutral-600" strokeWidth={1.6} />
+              词元观测（快照）
             </h3>
             <div className="grid grid-cols-2 gap-2.5 text-xs">
-              <div className="rounded-lg bg-slate-50 p-3">
-                <div className="text-slate-500">累计缓存命中率</div>
-                <div className="text-xl font-bold text-indigo-700">
+              <div className="rounded-lg bg-neutral-50 p-3">
+                <div className="text-neutral-500">累计缓存命中</div>
+                <div className="font-mono text-xl font-semibold tabular-nums text-neutral-900">
                   {Math.round((snap.telemetry?.cumulative_cache_hit_rate || 0) * 100)}%
                 </div>
               </div>
-              <div className="rounded-lg bg-slate-50 p-3">
-                <div className="text-slate-500">0 词元门禁省下</div>
-                <div className="text-xl font-bold text-emerald-700">
+              <div className="rounded-lg bg-neutral-50 p-3">
+                <div className="text-neutral-500">0 词元门禁省下</div>
+                <div className="font-mono text-xl font-semibold tabular-nums text-neutral-900">
                   {snap.telemetry?.saved_gate_tokens || 0} Tok
                 </div>
               </div>
-              <div className="col-span-2 rounded-lg bg-slate-50 p-3">
-                <div className="text-slate-500">单轮推理花费 / 路由模型</div>
-                <div className="mt-0.5 text-sm font-semibold text-slate-900">
+              <div className="col-span-2 rounded-lg bg-neutral-50 p-3">
+                <div className="text-neutral-500">单轮推理花费 / 路由模型</div>
+                <div className="mt-0.5 font-mono text-sm font-medium tabular-nums text-neutral-900">
                   ¥{snap.telemetry?.cost_cny} · {snap.telemetry?.model}
                 </div>
               </div>
@@ -576,19 +575,19 @@ export default function InternWorkbench({
   // ==================== VIEW A: TASK HUB (SEPARATED INVITE VS BUILT-IN LABS) ====================
   if (viewMode === "hub" || !session) {
     return (
-      <div className="mx-auto max-w-6xl space-y-6">
+      <div className="mx-auto max-w-6xl space-y-5">
         {/* Welcome / Identity Header */}
-        <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-white px-5 py-4 shadow-sm">
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-neutral-200 bg-white px-5 py-4">
           <div className="flex items-center gap-3">
-            <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-indigo-50 text-indigo-700">
-              <User className="h-5 w-5" />
+            <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-neutral-100 text-neutral-700">
+              <User className="h-4 w-4" strokeWidth={1.6} />
             </div>
             <div>
-              <h2 className="text-base font-extrabold text-slate-900">
+              <h2 className="text-sm font-semibold text-neutral-900">
                 实训任务大厅 · {currentUser?.display_name || internName}
               </h2>
-              <p className="text-xs text-slate-500">
-                请选择通过企业考核口令入场，或进入平台内置靶场开展分步实战练习；每个开发环节独立成页，所获分数直接计入总评分权重。
+              <p className="text-xs text-neutral-500">
+                输入企业考核口令入场，或选择平台内置靶场开展分阶段实战练习
               </p>
             </div>
           </div>
@@ -596,61 +595,61 @@ export default function InternWorkbench({
             <button
               type="button"
               onClick={() => setViewMode("stage")}
-              className="inline-flex items-center gap-1.5 rounded-xl bg-indigo-600 px-4 py-2 text-xs font-bold text-white hover:bg-indigo-700"
+              className="inline-flex items-center gap-1.5 rounded-lg bg-neutral-900 px-3.5 py-2 text-xs font-medium text-white transition-colors hover:bg-neutral-800"
             >
-              回到当前任务：{session.task_title}
-              <ArrowRight className="h-3.5 w-3.5" />
+              继续当前任务：{session.task_title}
+              <ArrowRight className="h-3.5 w-3.5" strokeWidth={1.6} />
             </button>
           )}
         </div>
 
         {/* Dedicated 1: Invite Code Entry (Separated from Built-in Labs) */}
         <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
-          <section className="flex flex-col justify-between rounded-2xl border border-emerald-200 bg-white p-5 shadow-sm lg:col-span-5">
+          <section className="flex flex-col justify-between rounded-xl border border-neutral-200 bg-white p-5 lg:col-span-5">
             <div>
-              <div className="inline-flex items-center gap-1.5 rounded-full bg-emerald-50 px-2.5 py-1 text-xs font-bold text-emerald-700">
-                <KeyRound className="h-3.5 w-3.5" />
-                入口 1 · 企业派发考核任务
+              <div className="inline-flex items-center gap-1.5 rounded-md border border-neutral-200 bg-neutral-50 px-2 py-0.5 text-[11px] font-medium text-neutral-700">
+                <KeyRound className="h-3 w-3" strokeWidth={1.6} />
+                入口 1 · 企业考核口令
               </div>
-              <h3 className="mt-3 text-lg font-extrabold text-slate-900">
-                凭考核口令入场
+              <h3 className="mt-3 text-base font-semibold text-neutral-900">
+                凭口令领取企业任务
               </h3>
-              <p className="mt-1.5 text-xs leading-relaxed text-slate-600">
-                输入企业主管发给你的任务口令，加载该企业专属的业务背景、阶段权重比例与交付一票否决红线。
+              <p className="mt-1.5 text-xs leading-relaxed text-neutral-600">
+                输入企业主管发送的任务口令，载入该企业专属背景、阶段权重与交付红线。
               </p>
               <form onSubmit={handleJoinByInviteCode} className="mt-4 flex gap-2">
                 <input
                   type="text"
                   value={inviteCodeInput}
                   onChange={(e) => setInviteCodeInput(e.target.value)}
-                  placeholder="输入口令，如 HOTFIX-101 / TASK-XXXX"
-                  className="flex-1 rounded-xl border border-slate-300 px-3 py-2.5 font-mono text-sm uppercase focus:border-emerald-500 focus:outline-none"
+                  placeholder="HOTFIX-101 / TASK-XXXX"
+                  className="flex-1 rounded-lg border border-neutral-300 px-3 py-2 font-mono text-sm uppercase text-neutral-900 focus:border-neutral-900 focus:outline-none"
                 />
                 <button
                   type="submit"
                   disabled={loadingInvite}
-                  className="shrink-0 rounded-xl bg-emerald-600 px-4 py-2.5 text-xs font-bold text-white hover:bg-emerald-700 disabled:opacity-60"
+                  className="shrink-0 rounded-lg bg-neutral-900 px-4 py-2 text-xs font-medium text-white transition-colors hover:bg-neutral-800 disabled:opacity-60"
                 >
-                  {loadingInvite ? "核验中..." : "核验入场"}
+                  {loadingInvite ? "核验中..." : "进入任务"}
                 </button>
               </form>
             </div>
 
-            <div className="mt-4 rounded-xl bg-slate-50 p-3 text-xs text-slate-600">
-              预置演示口令参考：<code className="font-mono font-bold text-slate-800">HOTFIX-101</code>（故障排查）、{" "}
-              <code className="font-mono font-bold text-slate-800">SEC-202</code>（增量开发）、{" "}
-              <code className="font-mono font-bold text-slate-800">API-303</code>（重构构建）
+            <div className="mt-4 rounded-lg border border-neutral-200 bg-neutral-50 p-3 text-xs text-neutral-600">
+              预置口令：<code className="font-mono font-semibold text-neutral-900">HOTFIX-101</code>（故障排查）、{" "}
+              <code className="font-mono font-semibold text-neutral-900">SEC-202</code>（增量开发）、{" "}
+              <code className="font-mono font-semibold text-neutral-900">API-303</code>（重构构建）
             </div>
           </section>
 
           {/* Dedicated 2: Built-in Practice Labs */}
-          <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm lg:col-span-7">
+          <section className="rounded-xl border border-neutral-200 bg-white p-5 lg:col-span-7">
             <div className="flex items-center justify-between gap-2">
-              <div className="inline-flex items-center gap-1.5 rounded-full bg-slate-100 px-2.5 py-1 text-xs font-bold text-slate-800">
-                <BookOpen className="h-3.5 w-3.5" />
-                入口 2 · 平台内置实训靶场
+              <div className="inline-flex items-center gap-1.5 rounded-md border border-neutral-200 bg-neutral-50 px-2 py-0.5 text-[11px] font-medium text-neutral-700">
+                <BookOpen className="h-3 w-3" strokeWidth={1.6} />
+                入口 2 · 内置实训靶场
               </div>
-              <span className="text-xs text-slate-400">独立于企业自定义派题的自由练习库</span>
+              <span className="text-xs text-neutral-400">独立于企业自建任务的练习库</span>
             </div>
 
             <div className="mt-3 grid grid-cols-1 gap-3 md:grid-cols-3">
@@ -659,30 +658,30 @@ export default function InternWorkbench({
                 return (
                   <div
                     key={t.id}
-                    className="flex flex-col justify-between rounded-xl border border-slate-200 bg-slate-50/60 p-3.5 transition hover:border-indigo-300 hover:bg-white"
+                    className="flex flex-col justify-between rounded-lg border border-neutral-200 bg-neutral-50 p-3.5 transition-colors hover:border-neutral-300 hover:bg-white"
                   >
                     <div>
                       <div className="flex items-center justify-between gap-1.5">
-                        <span className="rounded bg-indigo-100 px-2 py-0.5 text-[11px] font-bold text-indigo-800">
+                        <span className="rounded border border-neutral-200 bg-white px-1.5 py-0.5 text-[11px] font-medium text-neutral-700">
                           {t.state_label}
                         </span>
-                        <span className="font-mono text-[11px] text-slate-500">
+                        <span className="font-mono text-[11px] text-neutral-500">
                           {t.invite_code}
                         </span>
                       </div>
-                      <h4 className="mt-2 text-sm font-bold leading-snug text-slate-900">
+                      <h4 className="mt-2 text-xs font-semibold leading-snug text-neutral-900">
                         {t.title}
                       </h4>
                       <div className="mt-2 space-y-1">
                         {stages.map((st, idx) => (
                           <div
                             key={st}
-                            className="flex items-center justify-between text-[11px] text-slate-600"
+                            className="flex items-center justify-between text-[11px] text-neutral-600"
                           >
                             <span className="truncate">
                               {idx + 1}. {st}
                             </span>
-                            <span className="font-mono text-slate-500">
+                            <span className="font-mono tabular-nums text-neutral-500">
                               {t.weights[st]}%
                             </span>
                           </div>
@@ -693,10 +692,10 @@ export default function InternWorkbench({
                     <button
                       type="button"
                       onClick={() => handleStartSession(t.id, currentUser?.display_name || internName, true)}
-                      className="mt-3 inline-flex w-full items-center justify-center gap-1.5 rounded-lg bg-slate-900 px-3 py-2 text-xs font-bold text-white hover:bg-indigo-600"
+                      className="mt-3 inline-flex w-full items-center justify-center gap-1.5 rounded-lg bg-neutral-900 px-3 py-2 text-xs font-medium text-white transition-colors hover:bg-neutral-800"
                     >
                       开始实训
-                      <ArrowRight className="h-3.5 w-3.5" />
+                      <ArrowRight className="h-3.5 w-3.5" strokeWidth={1.6} />
                     </button>
                   </div>
                 );
@@ -706,16 +705,16 @@ export default function InternWorkbench({
         </div>
 
         {/* Dedicated 3: My Historical Sessions */}
-        <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+        <section className="rounded-xl border border-neutral-200 bg-white p-5">
           <div className="mb-3 flex items-center justify-between">
-            <h3 className="text-sm font-bold text-slate-900">
-              我的实训与考核记录（{mySessions.length}）
+            <h3 className="text-sm font-semibold text-neutral-900">
+              实训与考核记录（{mySessions.length}）
             </h3>
-            <span className="text-xs text-slate-400">可随时恢复进度或查看企业主管终审意见</span>
+            <span className="text-xs text-neutral-400">可恢复进度或查看终审意见</span>
           </div>
           {mySessions.length === 0 ? (
-            <p className="rounded-xl bg-slate-50 p-4 text-center text-xs text-slate-500">
-              暂无历史实训记录，请在上方输入考核口令或选择一个内置靶场开始。
+            <p className="rounded-lg bg-neutral-50 p-4 text-center text-xs text-neutral-500">
+              暂无历史记录，请在上方输入口令或选择靶场开始。
             </p>
           ) : (
             <div className="grid grid-cols-1 gap-2.5 md:grid-cols-2 lg:grid-cols-3">
@@ -728,32 +727,32 @@ export default function InternWorkbench({
                     : "待终审";
                 const verdictCls =
                   ms.supervisor_decision === "approved"
-                    ? "bg-emerald-100 text-emerald-800"
+                    ? "bg-emerald-50 text-emerald-800 border-emerald-200"
                     : ms.supervisor_decision === "rejected"
-                    ? "bg-rose-100 text-rose-800"
-                    : "bg-slate-100 text-slate-600";
+                    ? "bg-red-50 text-red-800 border-red-200"
+                    : "bg-neutral-100 text-neutral-600 border-neutral-200";
                 return (
                   <button
                     key={ms.session_id}
                     type="button"
                     onClick={() => handleLoadHistorySession(ms.session_id)}
-                    className="flex items-center justify-between gap-3 rounded-xl border border-slate-200 bg-slate-50/50 p-3 text-left transition hover:border-indigo-300 hover:bg-white"
+                    className="flex items-center justify-between gap-3 rounded-lg border border-neutral-200 bg-neutral-50 p-3 text-left transition-colors hover:border-neutral-300 hover:bg-white"
                   >
                     <div className="min-w-0 flex-1">
-                      <div className="truncate text-xs font-bold text-slate-900">
+                      <div className="truncate text-xs font-medium text-neutral-900">
                         [{ms.invite_code}] {ms.task_title}
                       </div>
-                      <div className="mt-1 flex items-center gap-2 text-[11px] text-slate-500">
+                      <div className="mt-1 flex items-center gap-2 text-[11px] text-neutral-500">
                         <span>{ms.mode === "exam" ? "正式考核" : "训练模式"}</span>
                         <span>·</span>
-                        <span className="font-mono font-bold text-slate-700">
+                        <span className="font-mono font-semibold tabular-nums text-neutral-700">
                           {ms.latest_score !== null && ms.latest_score !== undefined
                             ? `${ms.latest_score} 分`
                             : "进行中"}
                         </span>
                       </div>
                     </div>
-                    <span className={`shrink-0 rounded-full px-2 py-0.5 text-[11px] font-bold ${verdictCls}`}>
+                    <span className={`shrink-0 rounded-md border px-2 py-0.5 text-[11px] font-medium ${verdictCls}`}>
                       {verdictText}
                     </span>
                   </button>
@@ -799,24 +798,24 @@ export default function InternWorkbench({
   return (
     <div className="mx-auto max-w-6xl space-y-4 pb-8">
       {/* Compact Session Header */}
-      <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-white px-4 py-3 shadow-sm">
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-neutral-200 bg-white px-4 py-3">
         <div className="flex flex-wrap items-center gap-2.5">
           <button
             type="button"
             onClick={() => setViewMode("hub")}
-            className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-100"
+            className="inline-flex items-center gap-1 rounded-lg border border-neutral-200 bg-neutral-50 px-2.5 py-1.5 text-xs font-medium text-neutral-700 transition-colors hover:bg-neutral-100"
           >
-            <ArrowLeft className="h-3.5 w-3.5" />
+            <ArrowLeft className="h-3.5 w-3.5" strokeWidth={1.6} />
             任务大厅
           </button>
-          <span className="rounded bg-indigo-50 px-2 py-0.5 text-xs font-bold text-indigo-700">
+          <span className="rounded-md border border-neutral-200 bg-neutral-50 px-2 py-0.5 text-xs font-medium text-neutral-700">
             {session.state_label}
           </span>
-          <h2 className="text-sm font-extrabold text-slate-900">{session.task_title}</h2>
+          <h2 className="text-sm font-semibold text-neutral-900">{session.task_title}</h2>
           <span
-            className={`rounded-full px-2 py-0.5 text-[11px] font-bold ${
+            className={`rounded-md px-2 py-0.5 text-[11px] font-medium ${
               session.mode === "exam"
-                ? "bg-rose-50 text-rose-700"
+                ? "bg-red-50 text-red-700"
                 : "bg-emerald-50 text-emerald-700"
             }`}
           >
@@ -825,17 +824,17 @@ export default function InternWorkbench({
         </div>
 
         <div className="flex items-center gap-2">
-          <span className="text-xs text-slate-500">
-            及格线 <strong className="text-slate-800">{session.pass_score}</strong> · 红线{" "}
-            <strong className="text-rose-700">{session.redlines?.join(" / ") || "无"}</strong>
+          <span className="text-xs tabular-nums text-neutral-500">
+            及格线 <strong className="font-semibold text-neutral-800">{session.pass_score}</strong> · 红线{" "}
+            <strong className="font-semibold text-red-700">{session.redlines?.join(" / ") || "无"}</strong>
           </span>
           {latestSub && (
             <button
               type="button"
               onClick={() => setCertOpen(true)}
-              className="inline-flex items-center gap-1 rounded-lg bg-slate-900 px-3 py-1.5 text-xs font-bold text-white hover:bg-indigo-600"
+              className="inline-flex items-center gap-1 rounded-lg bg-neutral-900 px-3 py-1.5 text-xs font-medium text-white transition-colors hover:bg-neutral-800"
             >
-              <Award className="h-3.5 w-3.5 text-amber-300" />
+              <Award className="h-3.5 w-3.5" strokeWidth={1.6} />
               能力凭证
             </button>
           )}
@@ -846,26 +845,26 @@ export default function InternWorkbench({
       {(session.supervisor_decision === "approved" ||
         session.supervisor_decision === "rejected") && (
         <div
-          className={`flex flex-wrap items-center justify-between gap-3 rounded-2xl border px-4 py-3 text-sm shadow-sm ${
+          className={`flex flex-wrap items-center justify-between gap-3 rounded-xl border px-4 py-3 text-sm ${
             session.supervisor_decision === "approved"
-              ? "border-emerald-300 bg-emerald-50 text-emerald-950"
-              : "border-rose-300 bg-rose-50 text-rose-950"
+              ? "border-emerald-200 bg-emerald-50 text-emerald-950"
+              : "border-red-200 bg-red-50 text-red-950"
           }`}
         >
-          <div className="flex items-center gap-2 font-bold">
+          <div className="flex items-center gap-2 font-medium">
             {session.supervisor_decision === "approved" ? (
-              <CheckCircle2 className="h-5 w-5 text-emerald-600" />
+              <CheckCircle2 className="h-4 w-4 text-emerald-600" strokeWidth={1.6} />
             ) : (
-              <ShieldAlert className="h-5 w-5 text-rose-600" />
+              <ShieldAlert className="h-4 w-4 text-red-600" strokeWidth={1.6} />
             )}
             <span>
               {session.supervisor_decision === "approved"
-                ? "🎉 企业主管终审通过 · 本项目已达到企业标准，准予交付客户 / 纳入转正评估"
-                : "⚠️ 企业主管终审退回 · 请按主管评语与缺陷清单定向补强后重交"}
+                ? "企业主管终审通过：准予交付客户或纳入转正评估"
+                : "企业主管终审退回：请按评语与缺陷清单定向补强后重交"}
             </span>
           </div>
           {session.supervisor_note && (
-            <span className="rounded-lg bg-white/80 px-3 py-1 text-xs font-semibold">
+            <span className="rounded-lg border border-neutral-200 bg-white px-3 py-1 text-xs font-medium text-neutral-800">
               主管评语：{session.supervisor_note}
             </span>
           )}
@@ -873,7 +872,7 @@ export default function InternWorkbench({
       )}
 
       {/* Horizontal Clickable Stage Stepper (Each Stage Has Its Own Page & Weight) */}
-      <div className="rounded-2xl border border-slate-200 bg-white p-3 shadow-sm">
+      <div className="rounded-xl border border-neutral-200 bg-white p-3">
         <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:flex lg:items-stretch">
           {stages.map((st, idx) => {
             const isCurrent = idx === activeStageIdx;
@@ -884,38 +883,38 @@ export default function InternWorkbench({
                 key={st}
                 type="button"
                 onClick={() => setActiveStageIdx(idx)}
-                className={`flex flex-1 items-center justify-between gap-2 rounded-xl border px-3 py-2.5 text-left transition ${
+                className={`flex flex-1 items-center justify-between gap-2 rounded-lg border px-3 py-2.5 text-left transition-colors ${
                   isCurrent
-                    ? "border-slate-900 bg-slate-50 ring-1 ring-slate-900"
-                    : "border-slate-200 bg-white hover:border-slate-300"
+                    ? "border-neutral-900 bg-neutral-50 ring-1 ring-neutral-900"
+                    : "border-neutral-200 bg-white hover:border-neutral-300"
                 }`}
               >
                 <div className="min-w-0">
-                  <div className="flex items-center gap-1.5 text-xs font-bold text-slate-900">
+                  <div className="flex items-center gap-1.5 text-xs font-semibold text-neutral-900">
                     <span
-                      className={`inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-[11px] ${
+                      className={`inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-md font-mono text-[11px] ${
                         isCurrent
-                          ? "bg-slate-900 text-white"
+                          ? "bg-neutral-900 text-white"
                           : earned !== null
                           ? "bg-emerald-600 text-white"
-                          : "bg-slate-200 text-slate-600"
+                          : "bg-neutral-200 text-neutral-600"
                       }`}
                     >
                       {idx + 1}
                     </span>
                     <span className="truncate">{st}</span>
                   </div>
-                  <div className="mt-0.5 pl-6 text-[11px] text-slate-500">
+                  <div className="mt-0.5 pl-6 text-[11px] tabular-nums text-neutral-500">
                     权重 {weight}%
                   </div>
                 </div>
                 <span
-                  className={`shrink-0 rounded-full px-2 py-0.5 font-mono text-[11px] font-bold ${
+                  className={`shrink-0 rounded-md px-2 py-0.5 font-mono text-[11px] font-medium tabular-nums ${
                     earned !== null
                       ? earned >= 75
-                        ? "bg-emerald-100 text-emerald-800"
-                        : "bg-amber-100 text-amber-800"
-                      : "bg-white text-slate-400"
+                        ? "bg-emerald-50 text-emerald-800"
+                        : "bg-amber-50 text-amber-800"
+                      : "bg-neutral-100 text-neutral-400"
                   }`}
                 >
                   {earned !== null ? `${earned}分` : "待完成"}
@@ -931,39 +930,39 @@ export default function InternWorkbench({
         <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
           {/* Left: Raw Context + Optional PM Clarification */}
           <div className="space-y-4 lg:col-span-5">
-            <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
+            <div className="rounded-xl border border-neutral-200 bg-white p-4">
               <div className="flex items-center justify-between">
-                <h3 className="flex items-center gap-1.5 text-sm font-bold text-slate-900">
-                  <Flame className="h-4 w-4 text-amber-500" />
+                <h3 className="flex items-center gap-1.5 text-sm font-semibold text-neutral-900">
+                  <Flame className="h-4 w-4 text-neutral-500" strokeWidth={1.6} />
                   原始需求与现场素材
                 </h3>
-                <span className="text-xs text-slate-400">待整理转化为工程规范</span>
+                <span className="text-xs text-neutral-400">待整理为工程规范</span>
               </div>
-              <p className="mt-2.5 text-xs leading-relaxed text-slate-700">
+              <p className="mt-2.5 text-xs leading-relaxed text-neutral-700">
                 {renderInlineCode(session.brief)}
               </p>
-              <pre className="mt-3 max-h-44 overflow-auto whitespace-pre-wrap rounded-xl bg-slate-900 p-3 font-mono text-xs leading-relaxed text-amber-300">
+              <pre className="mt-3 max-h-44 overflow-auto whitespace-pre-wrap rounded-lg bg-neutral-900 p-3 font-mono text-xs leading-relaxed text-amber-300">
                 {session.incident_logs}
               </pre>
             </div>
 
             {currentStageName.includes("遗留") && (
-              <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
-                <div className="mb-2 flex items-center justify-between text-xs font-bold text-slate-800">
+              <div className="rounded-xl border border-neutral-200 bg-white p-4">
+                <div className="mb-2 flex items-center justify-between text-xs font-semibold text-neutral-800">
                   <span>只读遗留源码参考（{`candidate.py`}）</span>
-                  <span className="font-normal text-slate-400">支持横向滚动</span>
+                  <span className="font-normal text-neutral-400">支持横向滚动</span>
                 </div>
-                <pre className="max-h-48 overflow-auto whitespace-pre rounded-xl bg-slate-950 p-3 font-mono text-xs text-slate-200">
+                <pre className="max-h-48 overflow-auto whitespace-pre rounded-lg bg-neutral-950 p-3 font-mono text-xs text-neutral-200">
                   {session.starter_code}
                 </pre>
               </div>
             )}
 
             {/* Compact PM Clarification Box */}
-            <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
+            <div className="rounded-xl border border-neutral-200 bg-white p-4">
               <div className="mb-2 flex items-center justify-between">
-                <h3 className="flex items-center gap-1.5 text-xs font-bold text-slate-900">
-                  <Bot className="h-4 w-4 text-indigo-600" />
+                <h3 className="flex items-center gap-1.5 text-xs font-semibold text-neutral-900">
+                  <Bot className="h-4 w-4 text-neutral-500" strokeWidth={1.6} />
                   产品经理沟通记录（边界不确定时可提问）
                 </h3>
               </div>
@@ -974,13 +973,13 @@ export default function InternWorkbench({
                   return (
                     <div
                       key={idx}
-                      className={`rounded-xl border p-2.5 text-xs leading-relaxed ${
+                      className={`rounded-lg border p-2.5 text-xs leading-relaxed ${
                         isIntern
-                          ? "ml-6 border-indigo-200 bg-indigo-50/70 text-slate-800"
-                          : "mr-4 border-slate-200 bg-slate-50 text-slate-800"
+                          ? "ml-6 border-neutral-300 bg-white text-neutral-900"
+                          : "mr-4 border-neutral-200 bg-neutral-50 text-neutral-800"
                       }`}
                     >
-                      <div className="mb-0.5 text-[11px] font-bold text-slate-700">
+                      <div className="mb-0.5 text-[11px] font-semibold text-neutral-700">
                         {m.speaker}
                       </div>
                       <div className="whitespace-pre-wrap">{renderInlineCode(m.content)}</div>
@@ -998,7 +997,7 @@ export default function InternWorkbench({
                       type="button"
                       disabled={loadingChat}
                       onClick={() => sendChatMessage(q)}
-                      className="rounded-lg border border-indigo-200 bg-indigo-50/50 px-2 py-1 text-[11px] font-medium text-indigo-700 hover:bg-indigo-100"
+                      className="rounded-md border border-neutral-200 bg-neutral-50 px-2 py-1 text-[11px] font-medium text-neutral-700 transition-colors hover:bg-neutral-100"
                     >
                       {q}
                     </button>
@@ -1011,15 +1010,15 @@ export default function InternWorkbench({
                   type="text"
                   value={chatInput}
                   onChange={(e) => setChatInput(e.target.value)}
-                  placeholder="追问具体指标、边界条件或异常策略..."
-                  className="flex-1 rounded-xl border border-slate-300 px-3 py-1.5 text-xs focus:border-indigo-500 focus:outline-none"
+                  placeholder="追问具体指标、边界条件或异常策略"
+                  className="flex-1 rounded-lg border border-neutral-300 px-3 py-1.5 text-xs focus:border-neutral-900 focus:outline-none"
                 />
                 <button
                   type="submit"
                   disabled={loadingChat}
-                  className="inline-flex items-center gap-1 rounded-xl bg-slate-900 px-3 py-1.5 text-xs font-semibold text-white hover:bg-slate-800 disabled:opacity-50"
+                  className="inline-flex items-center gap-1 rounded-lg bg-neutral-900 px-3 py-1.5 text-xs font-medium text-white transition-colors hover:bg-neutral-800 disabled:opacity-50"
                 >
-                  <Send className="h-3.5 w-3.5" />
+                  <Send className="h-3.5 w-3.5" strokeWidth={1.6} />
                   提问
                 </button>
               </form>
@@ -1028,14 +1027,14 @@ export default function InternWorkbench({
 
           {/* Right: Focused Deliverable Editor + Grading Feedback */}
           <div className="flex flex-col gap-4 lg:col-span-7">
-            <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+            <div className="rounded-xl border border-neutral-200 bg-white p-5">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex items-center gap-2">
-                  <FileText className="h-4 w-4 text-indigo-600" />
-                  <h3 className="text-sm font-extrabold text-slate-900">
+                  <FileText className="h-4 w-4 text-neutral-600" strokeWidth={1.6} />
+                  <h3 className="text-sm font-semibold text-neutral-900">
                     {currentStageName} · 规范化工程交付物
                   </h3>
-                  <span className="rounded-full bg-indigo-50 px-2.5 py-0.5 text-xs font-bold text-indigo-700">
+                  <span className="rounded-md bg-neutral-100 px-2 py-0.5 text-xs font-medium tabular-nums text-neutral-700">
                     占总分权重 {currentStageWeight}%
                   </span>
                 </div>
@@ -1044,22 +1043,22 @@ export default function InternWorkbench({
                   onClick={() =>
                     setDeliverableText(getDeliverableTemplate(session.lab_id, currentStageName))
                   }
-                  className="rounded-lg border border-indigo-200 bg-indigo-50 px-2.5 py-1 text-xs font-semibold text-indigo-700 hover:bg-indigo-100"
+                  className="rounded-lg border border-neutral-200 bg-neutral-50 px-2.5 py-1 text-xs font-medium text-neutral-700 transition-colors hover:bg-neutral-100"
                 >
                   填入规范模板
                 </button>
               </div>
 
-              <p className="mt-2 text-xs leading-relaxed text-slate-600">
-                请将左侧口语化的客户要求、报警日志或梳理结果整理为清晰、无歧义、分条表述的规范化工程文本；提交后系统会按契约完整性独立评分并计入总分权重。
+              <p className="mt-2 text-xs leading-relaxed text-neutral-600">
+                请将左侧口语化的客户要求、报警日志或梳理结果整理为清晰、无歧义、分条表述的规范化工程文本；提交后系统按契约完整性独立评分并计入总分权重。
               </p>
 
               <textarea
                 rows={12}
                 value={deliverableText}
                 onChange={(e) => setDeliverableText(e.target.value)}
-                placeholder="在这里编写规范化的工程交付文本（支持分条编号说明目标、契约参数、边界条件与异常返回）..."
-                className="mt-3 w-full rounded-xl border border-slate-300 bg-slate-50/40 p-3.5 text-xs leading-relaxed text-slate-900 focus:border-indigo-500 focus:bg-white focus:outline-none"
+                placeholder="在此编写规范化的工程交付文本（分条说明目标、契约参数、边界条件与异常返回）"
+                className="mt-3 w-full rounded-lg border border-neutral-300 bg-neutral-50/40 p-3.5 text-xs leading-relaxed text-neutral-900 focus:border-neutral-900 focus:bg-white focus:outline-none"
               />
 
               <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
@@ -1067,9 +1066,9 @@ export default function InternWorkbench({
                   type="button"
                   onClick={() => handleSubmitDeliverable(currentStageName)}
                   disabled={loadingDeliverable}
-                  className="inline-flex items-center gap-1.5 rounded-xl bg-indigo-600 px-4 py-2.5 text-xs font-bold text-white shadow-sm hover:bg-indigo-700 disabled:opacity-60"
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-neutral-900 px-4 py-2 text-xs font-medium text-white transition-colors hover:bg-neutral-800 disabled:opacity-60"
                 >
-                  <CheckCircle2 className="h-4 w-4" />
+                  <CheckCircle2 className="h-4 w-4" strokeWidth={1.6} />
                   {loadingDeliverable
                     ? `正在评估本阶段交付物（已耗时 ${elapsedDeliverableSec}s）...`
                     : "提交本阶段交付物并评分"}
@@ -1079,33 +1078,33 @@ export default function InternWorkbench({
                   <button
                     type="button"
                     onClick={() => setActiveStageIdx((i) => Math.min(stages.length - 1, i + 1))}
-                    className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-4 py-2 text-xs font-bold text-slate-700 hover:bg-slate-50"
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-neutral-300 bg-white px-4 py-2 text-xs font-medium text-neutral-700 transition-colors hover:bg-neutral-50"
                   >
                     进入下一阶段：{stages[activeStageIdx + 1]}
-                    <ArrowRight className="h-3.5 w-3.5" />
+                    <ArrowRight className="h-3.5 w-3.5" strokeWidth={1.6} />
                   </button>
                 )}
               </div>
 
               {/* Graded Result Card for This Stage */}
               {currentDeliverable && (
-                <div className="mt-4 rounded-xl border border-emerald-200 bg-emerald-50/60 p-4 text-xs">
+                <div className="mt-4 rounded-lg border border-emerald-200 bg-emerald-50/60 p-4 text-xs">
                   <div className="flex items-center justify-between">
-                    <span className="font-bold text-emerald-900">
+                    <span className="font-semibold text-emerald-900">
                       本阶段已评分（权重 {currentStageWeight}% 已计入总分）
                     </span>
-                    <span className="text-lg font-extrabold text-emerald-800">
+                    <span className="font-mono text-lg font-semibold tabular-nums text-emerald-800">
                       {currentDeliverable.score} / 100 分
                     </span>
                   </div>
-                  <p className="mt-1.5 leading-relaxed text-slate-700">
+                  <p className="mt-1.5 leading-relaxed text-neutral-700">
                     {renderInlineCode(currentDeliverable.summary)}
                   </p>
                   {(currentDeliverable.strengths || []).length > 0 && (
                     <div className="mt-2 space-y-1 text-emerald-900">
                       <div className="font-semibold">亮点：</div>
                       {currentDeliverable.strengths.map((s, i) => (
-                        <div key={i}>• {renderInlineCode(s)}</div>
+                        <div key={i}>{renderInlineCode(s)}</div>
                       ))}
                     </div>
                   )}
@@ -1113,7 +1112,7 @@ export default function InternWorkbench({
                     <div className="mt-2 space-y-1 text-amber-900">
                       <div className="font-semibold">可继续完善：</div>
                       {currentDeliverable.improvements.map((imp, i) => (
-                        <div key={i}>• {renderInlineCode(imp)}</div>
+                        <div key={i}>{renderInlineCode(imp)}</div>
                       ))}
                     </div>
                   )}
@@ -1218,8 +1217,8 @@ export default function InternWorkbench({
             <div className="flex flex-col overflow-hidden rounded-xl border border-slate-300 md:flex-row">
               {projectFiles.length > 0 && (
                 <aside className="w-full shrink-0 border-b border-slate-200 bg-slate-50 p-2.5 md:w-52 md:border-b-0 md:border-r">
-                  <div className="mb-2 flex items-center gap-1.5 px-1.5 text-[11px] font-bold uppercase tracking-wider text-slate-500">
-                    <FolderTree className="h-3.5 w-3.5" />
+                  <div className="mb-2 flex items-center gap-1.5 px-1.5 text-xs font-medium text-neutral-600">
+                    <FolderTree className="h-3.5 w-3.5" strokeWidth={1.6} />
                     项目目录结构
                   </div>
                   <div className="space-y-1">
@@ -1347,9 +1346,9 @@ export default function InternWorkbench({
       {currentStageKind === "testing" && (
         <div className="space-y-4">
           {!latestSub ? (
-            <div className="rounded-2xl border border-dashed border-slate-300 bg-white p-10 text-center">
-              <p className="text-sm font-semibold text-slate-700">
-                尚未提交代码运行隔离压测。请先在编码阶段编辑代码并点击提交。
+            <div className="rounded-xl border border-dashed border-neutral-300 bg-white p-10 text-center">
+              <p className="text-sm font-medium text-neutral-700">
+                尚未提交代码运行隔离压测。请先在编码阶段编辑代码并提交。
               </p>
               <button
                 type="button"
@@ -1357,9 +1356,9 @@ export default function InternWorkbench({
                   const codeIdx = stages.findIndex((s) => getStageKind(s) === "coding");
                   if (codeIdx >= 0) setActiveStageIdx(codeIdx);
                 }}
-                className="mt-4 inline-flex items-center gap-1.5 rounded-xl bg-indigo-600 px-4 py-2 text-xs font-bold text-white hover:bg-indigo-700"
+                className="mt-4 inline-flex items-center gap-1.5 rounded-lg bg-neutral-900 px-4 py-2 text-xs font-medium text-white transition-colors hover:bg-neutral-800"
               >
-                <ArrowLeft className="h-3.5 w-3.5" />
+                <ArrowLeft className="h-3.5 w-3.5" strokeWidth={1.6} />
                 前往编码工作区
               </button>
             </div>
@@ -1367,35 +1366,35 @@ export default function InternWorkbench({
             <>
               {/* Gate + Weighted Score Banner */}
               <div
-                className={`flex flex-wrap items-center justify-between gap-4 rounded-2xl border p-4 shadow-sm ${
+                className={`flex flex-wrap items-center justify-between gap-4 rounded-xl border p-4 ${
                   deliveryGate.delivery_ready
                     ? "border-emerald-200 bg-emerald-50/70"
-                    : "border-rose-200 bg-rose-50/70"
+                    : "border-red-200 bg-red-50/70"
                 }`}
               >
                 <div>
-                  <div className="flex items-center gap-2 text-base font-extrabold text-slate-900">
+                  <div className="flex items-center gap-2 text-sm font-semibold text-neutral-900">
                     {deliveryGate.delivery_ready ? (
-                      <CheckCircle2 className="h-5 w-5 text-emerald-600" />
+                      <CheckCircle2 className="h-4 w-4 text-emerald-600" strokeWidth={1.6} />
                     ) : (
-                      <ShieldAlert className="h-5 w-5 text-rose-600" />
+                      <ShieldAlert className="h-4 w-4 text-red-600" strokeWidth={1.6} />
                     )}
                     <span>{deliveryGate.status_label}</span>
                   </div>
-                  <p className="mt-1 text-xs text-slate-700">{deliveryGate.summary}</p>
+                  <p className="mt-1 text-xs text-neutral-700">{deliveryGate.summary}</p>
                 </div>
 
                 <div className="flex items-center gap-3">
                   {scoreDelta?.prev_score !== null && scoreDelta?.prev_score !== undefined && (
-                    <span className="rounded-full bg-white px-3 py-1 text-xs font-bold text-indigo-700 shadow-sm">
-                      上轮 {scoreDelta.prev_score} → {scoreDelta.current_score}（
+                    <span className="rounded-md border border-neutral-200 bg-white px-2.5 py-1 font-mono text-xs font-medium tabular-nums text-neutral-800">
+                      {scoreDelta.prev_score} → {scoreDelta.current_score}（
                       {scoreDelta.score_delta >= 0 ? "+" : ""}
                       {scoreDelta.score_delta}）
                     </span>
                   )}
                   <div className="text-right">
-                    <div className="text-[11px] text-slate-500">当前综合得分</div>
-                    <div className="text-2xl font-extrabold text-slate-900">
+                    <div className="text-[11px] text-neutral-500">当前综合得分</div>
+                    <div className="font-mono text-2xl font-semibold tabular-nums text-neutral-900">
                       {session.latest_score ?? "--"} 分
                     </div>
                   </div>
@@ -1403,22 +1402,22 @@ export default function InternWorkbench({
               </div>
 
               {/* Sandbox Output */}
-              <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
+              <div className="rounded-xl border border-neutral-200 bg-white p-4">
                 <div className="mb-2 flex items-center justify-between">
-                  <h3 className="flex items-center gap-1.5 text-sm font-bold text-slate-900">
-                    <Terminal className="h-4 w-4 text-indigo-600" />
+                  <h3 className="flex items-center gap-1.5 text-sm font-semibold text-neutral-900">
+                    <Terminal className="h-4 w-4 text-neutral-600" strokeWidth={1.6} />
                     第 {latestSub.round_no} 轮隔离测试实测日志（权重 {currentStageWeight}%）
                   </h3>
-                  <span className="font-mono text-xs text-slate-500">
+                  <span className="font-mono text-xs tabular-nums text-neutral-500">
                     本阶段得分 {review.stage_scores?.[currentStageName] ?? "--"} 分 · 耗时{" "}
                     {latestSub.sandbox_output?.elapsed_ms ?? 0}ms
                   </span>
                 </div>
                 <div
-                  className={`rounded-xl border p-3 font-mono text-xs leading-relaxed ${
+                  className={`rounded-lg border p-3 font-mono text-xs leading-relaxed ${
                     latestSub.sandbox_passed
                       ? "border-emerald-200 bg-emerald-50 text-emerald-950"
-                      : "border-rose-200 bg-rose-50 text-rose-950"
+                      : "border-red-200 bg-red-50 text-red-950"
                   }`}
                 >
                   {latestSub.sandbox_output?.stdout}
@@ -1427,12 +1426,12 @@ export default function InternWorkbench({
 
               {/* Dual Diagnosis Cards */}
               <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-                <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
-                  <h4 className="mb-2 text-xs font-bold text-slate-800">
-                    1. 项目代码缺点（精确到行号）
+                <div className="rounded-xl border border-neutral-200 bg-white p-4">
+                  <h4 className="mb-2 text-xs font-semibold text-neutral-900">
+                    1. 项目代码缺点（行号定位）
                   </h4>
                   {currentDefects.length === 0 ? (
-                    <p className="rounded-lg bg-slate-50 p-3 text-xs text-slate-500">
+                    <p className="rounded-lg bg-neutral-50 p-3 text-xs text-neutral-500">
                       本轮未检出显著代码缺陷。
                     </p>
                   ) : (
@@ -1440,22 +1439,22 @@ export default function InternWorkbench({
                       {currentDefects.map((d, idx) => (
                         <div
                           key={idx}
-                          className={`rounded-xl border p-3 text-xs ${
+                          className={`rounded-lg border p-3 text-xs ${
                             d.severity === "redline"
-                              ? "border-rose-200 bg-rose-50/70"
+                              ? "border-red-200 bg-red-50/70"
                               : d.severity === "warning"
                               ? "border-amber-200 bg-amber-50/70"
-                              : "border-slate-200 bg-slate-50"
+                              : "border-neutral-200 bg-neutral-50"
                           }`}
                         >
-                          <div className="flex items-center gap-1.5 font-bold text-slate-900">
-                            <span className="rounded bg-white px-1.5 py-0.5 font-mono shadow-sm">
+                          <div className="flex items-center gap-1.5 font-medium text-neutral-900">
+                            <span className="rounded border border-neutral-200 bg-white px-1.5 py-0.5 font-mono">
                               L{String(d.line || 1).padStart(3, "0")}
                             </span>
-                            <span className="text-rose-700">[{d.rule_code}]</span>
+                            <span className="text-red-700">[{d.rule_code}]</span>
                             <span>{d.title}</span>
                           </div>
-                          <p className="mt-1 leading-relaxed text-slate-700">
+                          <p className="mt-1 leading-relaxed text-neutral-700">
                             {renderInlineCode(d.plain_explanation)}
                           </p>
                         </div>
@@ -1464,12 +1463,12 @@ export default function InternWorkbench({
                   )}
                 </div>
 
-                <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
-                  <h4 className="mb-2 text-xs font-bold text-slate-800">
+                <div className="rounded-xl border border-neutral-200 bg-white p-4">
+                  <h4 className="mb-2 text-xs font-semibold text-neutral-900">
                     2. 个人能力不足（思维/流程）
                   </h4>
                   {personalGaps.length === 0 ? (
-                    <p className="rounded-lg bg-slate-50 p-3 text-xs text-slate-500">
+                    <p className="rounded-lg bg-neutral-50 p-3 text-xs text-neutral-500">
                       整体工程思路清晰。
                     </p>
                   ) : (
@@ -1477,9 +1476,9 @@ export default function InternWorkbench({
                       {personalGaps.map((g, idx) => (
                         <li
                           key={idx}
-                          className="rounded-xl border border-amber-200 bg-amber-50/50 px-3 py-2.5 text-xs leading-relaxed text-amber-950"
+                          className="rounded-lg border border-neutral-200 bg-neutral-50 px-3 py-2.5 text-xs leading-relaxed text-neutral-800"
                         >
-                          • {renderInlineCode(g)}
+                          {renderInlineCode(g)}
                         </li>
                       ))}
                     </ul>
@@ -1494,18 +1493,18 @@ export default function InternWorkbench({
                     const codeIdx = stages.findIndex((s) => getStageKind(s) === "coding");
                     if (codeIdx >= 0) setActiveStageIdx(codeIdx);
                   }}
-                  className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-4 py-2 text-xs font-bold text-slate-700 hover:bg-slate-50"
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-neutral-300 bg-white px-4 py-2 text-xs font-medium text-neutral-700 transition-colors hover:bg-neutral-50"
                 >
-                  <ArrowLeft className="h-3.5 w-3.5" />
-                  返回修改代码重测
+                  <ArrowLeft className="h-3.5 w-3.5" strokeWidth={1.6} />
+                  返回修改代码
                 </button>
                 <button
                   type="button"
                   onClick={() => setActiveStageIdx(stages.length - 1)}
-                  className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-4 py-2 text-xs font-bold text-white hover:bg-emerald-700"
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-neutral-900 px-4 py-2 text-xs font-medium text-white transition-colors hover:bg-neutral-800"
                 >
-                  前往下一阶段：{stages[stages.length - 1]}
-                  <ArrowRight className="h-3.5 w-3.5" />
+                  进入下一阶段：{stages[stages.length - 1]}
+                  <ArrowRight className="h-3.5 w-3.5" strokeWidth={1.6} />
                 </button>
               </div>
             </>
@@ -1517,64 +1516,64 @@ export default function InternWorkbench({
       {currentStageKind === "qa" && (
         <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
           {/* Left: Targeted Q&A */}
-          <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm lg:col-span-7">
+          <div className="rounded-xl border border-neutral-200 bg-white p-5 lg:col-span-7">
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-2">
-                <ShieldCheck className="h-5 w-5 text-emerald-600" />
-                <h3 className="text-sm font-extrabold text-slate-900">
-                  {currentStageName} · 防 AI 黑盒代写核验
+                <ShieldCheck className="h-4 w-4 text-neutral-600" strokeWidth={1.6} />
+                <h3 className="text-sm font-semibold text-neutral-900">
+                  {currentStageName} · 工程原理追问
                 </h3>
-                <span className="rounded-full bg-indigo-50 px-2.5 py-0.5 text-xs font-bold text-indigo-700">
+                <span className="rounded-md bg-neutral-100 px-2 py-0.5 text-xs font-medium tabular-nums text-neutral-700">
                   权重 {currentStageWeight}%
                 </span>
               </div>
               {qaStarted && (
                 <span
-                  className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 font-mono text-xs font-bold ${
+                  className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1 font-mono text-xs font-medium tabular-nums ${
                     qaSecondsLeft <= 20
-                      ? "bg-rose-100 text-rose-700"
-                      : "bg-indigo-100 text-indigo-700"
+                      ? "bg-red-50 text-red-700"
+                      : "bg-neutral-100 text-neutral-800"
                   }`}
                 >
-                  <Clock className="h-3.5 w-3.5" />
+                  <Clock className="h-3.5 w-3.5" strokeWidth={1.6} />
                   {qaSecondsLeft}s
                 </span>
               )}
             </div>
 
             {!qaStarted && session.qa_evaluation?.understanding_score === undefined && (
-              <div className="mt-4 space-y-3 text-xs text-slate-600">
+              <div className="mt-4 space-y-3 text-xs text-neutral-600">
                 <p className="leading-relaxed">
-                  不反对编码时借助 AI 提效，但交卷前必须能讲清关键行号的设计原理与边界取舍。通过隔离压测后，系统将根据你的真实代码改动生成 2 道限时 90 秒追问。
+                  通过隔离压测后，系统会根据你的代码 Diff 生成 2 道绑定行号的限时 90 秒追问，核验设计取舍与异常边界理解。
                 </p>
                 <button
                   type="button"
                   onClick={handleGenerateQA}
                   disabled={loadingQA || !latestSub?.sandbox_passed}
-                  className="w-full rounded-xl bg-emerald-600 px-4 py-3 text-xs font-bold text-white hover:bg-emerald-700 disabled:cursor-not-allowed disabled:bg-slate-200 disabled:text-slate-500"
+                  className="w-full rounded-lg bg-neutral-900 px-4 py-2.5 text-xs font-medium text-white transition-colors hover:bg-neutral-800 disabled:cursor-not-allowed disabled:bg-neutral-200 disabled:text-neutral-500"
                 >
                   {loadingQA
-                    ? `Reasoner 正在生成行号绑定追问（约 10–20 秒，已耗时 ${elapsedQASec}s）...`
+                    ? `正在生成追问（已耗时 ${elapsedQASec}s）...`
                     : latestSub?.sandbox_passed
-                    ? "开始靶向追问（生成 2 题 · 限时 90 秒/题）"
-                    : "需先通过代码隔离压测，方可解锁靶向追问"}
+                    ? "开始靶向追问（2 题 · 90 秒/题）"
+                    : "需先通过代码隔离压测"}
                 </button>
               </div>
             )}
 
             {qaStarted && qaQuestions[qaActiveIdx] && (
               <div className="mt-4 space-y-3 text-xs">
-                <div className="rounded-xl border border-indigo-200 bg-indigo-50/70 p-3.5">
-                  <div className="mb-1 flex items-center justify-between font-bold text-indigo-800">
+                <div className="rounded-lg border border-neutral-200 bg-neutral-50 p-3.5">
+                  <div className="mb-1 flex items-center justify-between font-medium text-neutral-700">
                     <span>
                       追问 {qaActiveIdx + 1} / {qaQuestions.length} · 绑定行号{" "}
                       {qaQuestions[qaActiveIdx].line_ref}
                     </span>
                     {qaTimedOutMap[qaQuestions[qaActiveIdx].id] && (
-                      <span className="text-rose-600">已超时（仍可补交记录）</span>
+                      <span className="text-red-600">已超时（仍可补交）</span>
                     )}
                   </div>
-                  <p className="font-medium leading-relaxed text-slate-900">
+                  <p className="font-medium leading-relaxed text-neutral-900">
                     {renderInlineCode(qaQuestions[qaActiveIdx].question)}
                   </p>
                 </div>
@@ -1589,18 +1588,18 @@ export default function InternWorkbench({
                     }))
                   }
                   onPaste={() => setPasteCount((c) => c + 1)}
-                  placeholder="请用你自己的工程语言解释原理、事务/限流取舍与边界兜底..."
-                  className="w-full rounded-xl border border-slate-300 p-3 text-xs focus:border-indigo-500 focus:outline-none"
+                  placeholder="解释实现原理、事务/限流取舍与异常边界处理"
+                  className="w-full rounded-lg border border-neutral-300 p-3 text-xs focus:border-neutral-900 focus:outline-none"
                 />
 
                 <button
                   type="button"
                   onClick={handleNextOrSubmitQA}
                   disabled={loadingQA}
-                  className="w-full rounded-xl bg-slate-900 px-4 py-2.5 text-xs font-bold text-white hover:bg-slate-800"
+                  className="w-full rounded-lg bg-neutral-900 px-4 py-2.5 text-xs font-medium text-white transition-colors hover:bg-neutral-800"
                 >
                   {loadingQA
-                    ? `正在评估理解度与生成凭证（已耗时 ${elapsedQASec}s）...`
+                    ? `正在评估并生成凭证（已耗时 ${elapsedQASec}s）...`
                     : qaActiveIdx < qaQuestions.length - 1
                     ? "下一题 →"
                     : "提交终审答辩并生成能力凭证"}
@@ -1610,36 +1609,36 @@ export default function InternWorkbench({
 
             {session.qa_evaluation?.understanding_score !== undefined && !qaStarted && (
               <div className="mt-4 space-y-3">
-                <div className="rounded-xl border border-emerald-200 bg-emerald-50/70 p-4 text-xs">
-                  <div className="flex items-center justify-between font-bold text-emerald-900">
+                <div className="rounded-lg border border-emerald-200 bg-emerald-50/70 p-4 text-xs">
+                  <div className="flex items-center justify-between font-semibold text-emerald-900">
                     <span>原理核验评级：{session.qa_evaluation.verdict}</span>
-                    <span className="text-lg font-extrabold">
+                    <span className="font-mono text-lg tabular-nums">
                       {session.qa_evaluation.understanding_score} 分
                     </span>
                   </div>
-                  <p className="mt-1.5 leading-relaxed text-slate-700">
+                  <p className="mt-1.5 leading-relaxed text-neutral-700">
                     {renderInlineCode(session.qa_evaluation.feedback)}
                   </p>
                 </div>
                 <button
                   type="button"
                   onClick={() => setCertOpen(true)}
-                  className="inline-flex w-full items-center justify-center gap-1.5 rounded-xl bg-indigo-600 px-4 py-2.5 text-xs font-bold text-white hover:bg-indigo-700"
+                  className="inline-flex w-full items-center justify-center gap-1.5 rounded-lg bg-neutral-900 px-4 py-2.5 text-xs font-medium text-white transition-colors hover:bg-neutral-800"
                 >
-                  <Sparkles className="h-4 w-4" />
-                  查看《岗位实训能力与交付准入凭证》与雷达图
+                  <Award className="h-4 w-4" strokeWidth={1.6} />
+                  查看能力凭证与雷达图
                 </button>
               </div>
             )}
           </div>
 
           {/* Right: Complete Weighted Breakdown Per Stage */}
-          <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm lg:col-span-5">
-            <h3 className="text-sm font-extrabold text-slate-900">
-              全流程各阶段权重得分明细
+          <div className="rounded-xl border border-neutral-200 bg-white p-5 lg:col-span-5">
+            <h3 className="text-sm font-semibold text-neutral-900">
+              各阶段权重得分明细
             </h3>
-            <p className="mt-1 text-xs text-slate-500">
-              清晰展示每个阶段的实际完成情况、权重占比与对最终加权总分的贡献：
+            <p className="mt-1 text-xs text-neutral-500">
+              各阶段权重占比与对加权总分的贡献：
             </p>
             <div className="mt-3 space-y-2.5 text-xs">
               {stages.map((st, idx) => {
@@ -1647,23 +1646,23 @@ export default function InternWorkbench({
                 const sc = getStageEarnedScore(st, idx);
                 const contrib = sc !== null ? ((sc * w) / 100).toFixed(1) : "--";
                 return (
-                  <div key={st} className="rounded-xl border border-slate-200 bg-slate-50/70 p-3">
-                    <div className="flex items-center justify-between font-bold text-slate-900">
+                  <div key={st} className="rounded-lg border border-neutral-200 bg-neutral-50 p-3">
+                    <div className="flex items-center justify-between font-medium text-neutral-900">
                       <span>
                         {idx + 1}. {st}（权重 {w}%）
                       </span>
-                      <span className="font-mono text-indigo-700">
+                      <span className="font-mono font-semibold tabular-nums text-neutral-900">
                         {sc !== null ? `${sc} 分` : "待完成"}
                       </span>
                     </div>
-                    <div className="mt-1 flex items-center justify-between text-[11px] text-slate-500">
-                      <span>加权贡献：{contrib} 分</span>
+                    <div className="mt-1 flex items-center justify-between text-[11px] text-neutral-500">
+                      <span className="tabular-nums">加权贡献：{contrib} 分</span>
                       <button
                         type="button"
                         onClick={() => setActiveStageIdx(idx)}
-                        className="font-semibold text-indigo-600 hover:underline"
+                        className="font-medium text-neutral-700 underline hover:text-neutral-900"
                       >
-                        去本页查看 →
+                        查看本页
                       </button>
                     </div>
                   </div>
@@ -1671,9 +1670,9 @@ export default function InternWorkbench({
               })}
             </div>
 
-            <div className="mt-4 flex items-center justify-between rounded-xl bg-slate-900 px-4 py-3 text-white">
-              <span className="text-xs font-semibold">当前总加权分（及格线 {session.pass_score}）</span>
-              <span className="font-mono text-xl font-extrabold">
+            <div className="mt-4 flex items-center justify-between rounded-lg bg-neutral-900 px-4 py-3 text-white">
+              <span className="text-xs font-medium">当前总加权分（及格线 {session.pass_score}）</span>
+              <span className="font-mono text-xl font-semibold tabular-nums">
                 {session.latest_score ?? "--"} 分
               </span>
             </div>
