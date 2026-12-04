@@ -3,6 +3,7 @@
 import ast
 import json
 import uuid
+import re
 from typing import Dict, List
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -102,8 +103,30 @@ def memory_query(req: MemoryQueryRequest, _user: Dict = Depends(require_enterpri
 
 @router.post("/labs")
 def create_custom_lab(req: CreateCustomLabRequest, _user: Dict = Depends(require_enterprise)) -> Dict:
+    project_files = req.project_files or [{"path": "candidate.py", "editable": True, "content": req.starter_code}]
+    if not project_files or len(project_files) > 40:
+        raise HTTPException(status_code=400, detail="项目文件数量需在 1 到 40 个之间。")
+    normalized_files = []
+    seen_paths = set()
+    for item in project_files:
+        path = str(item.get("path") or "").replace("\\", "/").strip("/")
+        content = item.get("content")
+        if not re.fullmatch(r"[A-Za-z_]\w*(?:/[A-Za-z_]\w*)*\.py", path) or path in {"harness.py", "custom_tests.py", "json.py", "sys.py", "os.py", "time.py"}:
+            raise HTTPException(status_code=400, detail="项目文件路径无效。")
+        if not path.endswith(".py") or len(path) > 180 or path in seen_paths or not isinstance(content, str):
+            raise HTTPException(status_code=400, detail="请使用不重复的 .py 文件路径，并填写文本内容。")
+        if len(content) > 200_000:
+            raise HTTPException(status_code=400, detail=f"文件 {path} 超过 200 KB。")
+        seen_paths.add(path)
+        normalized_files.append({"path": path, "editable": bool(item.get("editable", True)), "content": content})
+    editable_files = [f for f in normalized_files if f["editable"]]
+    if not editable_files:
+        raise HTTPException(status_code=400, detail="至少需要一个可修改的目标文件。")
+    starter_code = editable_files[0]["content"]
     try:
-        starter_tree = ast.parse(req.starter_code)
+        for f in editable_files:
+            ast.parse(f["content"])
+        starter_tree = ast.parse(starter_code)
     except SyntaxError as exc:
         raise HTTPException(status_code=400, detail=f"初始项目代码语法错误（第 {exc.lineno or 1} 行）：{exc.msg}")
 
@@ -132,8 +155,8 @@ def create_custom_lab(req: CreateCustomLabRequest, _user: Dict = Depends(require
             """
             INSERT INTO custom_labs
             (id, title, project_state, brief, incident_logs, starter_code,
-             test_harness_code, reference_code, required_symbols_json, created_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+             test_harness_code, reference_code, required_symbols_json, project_files_json, created_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 lab_id,
@@ -141,10 +164,11 @@ def create_custom_lab(req: CreateCustomLabRequest, _user: Dict = Depends(require
                 req.project_state,
                 clean_brief,
                 clean_logs,
-                req.starter_code,
+                starter_code,
                 req.test_harness_code,
                 req.reference_code,
                 json.dumps(req_symbols, ensure_ascii=False),
+                json.dumps(normalized_files, ensure_ascii=False),
                 now,
             ),
         )

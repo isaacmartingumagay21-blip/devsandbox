@@ -150,6 +150,9 @@ def _serialize_session(bundle: Dict) -> Dict:
     recalled_decisions = detect_deprecated_code_patterns(row["current_code"], row["lab_id"], record_hit=False)
     intern_memory = get_intern_memory_state(row.get("user_id", ""))
 
+    saved_files = {f["path"]: f for f in json.loads(row.get("project_files_json") or "[]")}
+    project_files = [{**f, "content": saved_files.get(f["path"], f).get("content", "")} if f.get("editable") else dict(f) for f in lab.get("project_files", [])]
+    current_code = next((f["content"] for f in project_files if f.get("editable")), row["current_code"]) if saved_files else row["current_code"]
     return {
         "session_id": row["id"],
         "task_id": row["task_id"],
@@ -165,9 +168,10 @@ def _serialize_session(bundle: Dict) -> Dict:
         "brief": row["custom_brief"] or lab["brief"],
         "incident_logs": lab["incident_logs"],
         "starter_code": lab["starter_code"],
-        "project_files": lab.get("project_files", []),
+        "project_files": project_files,
+        "starter_project_files": lab.get("project_files", []),
         "reference_code": lab["reference_code"] if row["mode"] == "training" else None,
-        "current_code": row["current_code"],
+        "current_code": current_code,
         "messages": json.loads(row["messages_json"] or "[]"),
         "hint_level_used": row["hint_level_used"],
         "paste_events_count": row["paste_events_count"],
@@ -365,11 +369,42 @@ def submit_code(session_id: str, req: SubmitCodeRequest, current_user: Dict = De
     redlines = json.loads(row["redlines_json"])
     messages = json.loads(row["messages_json"] or "[]")
     round_no = (prev_subs[0]["round_no"] + 1) if prev_subs else 1
-    diff_text = compute_unified_diff(lab["starter_code"], req.code)
+    submitted_files = req.project_files or []
+    if submitted_files:
+        expected = {f["path"]: f for f in lab.get("project_files", [])}
+        supplied = {str(f.get("path", "")): f for f in submitted_files}
+        if len(supplied) != len(submitted_files) or set(supplied) != set(expected):
+            raise HTTPException(status_code=400, detail="提交文件必须与课题项目目录一致。")
+        clean_files = []
+        for path, original in expected.items():
+            content = supplied[path].get("content", "") if original.get("editable") else original.get("content", "")
+            if not isinstance(content, str) or len(content) > 200_000:
+                raise HTTPException(status_code=400, detail="项目文件必须为文本且不超过 200 KB。")
+            clean_files.append({**original, "content": content})
+        submitted_files = clean_files
+        primary = next((f["content"] for f in clean_files if f["editable"]), req.code)
+        stored_code = primary
+        review_code = "\n\n".join(f"# --- {f['path']} ---\n{f['content']}" for f in clean_files if f["editable"])
+    else:
+        primary = req.code
+        stored_code = req.code
+        review_code = req.code
+    if submitted_files:
+        stored_code = review_code
+    diff_text = compute_unified_diff(lab["starter_code"], review_code)
     stage_deliverables = json.loads(row.get("stage_deliverables_json") or "{}")
 
+    if submitted_files:
+        with db_session() as conn:
+            conn.execute("UPDATE sessions SET project_files_json = ? WHERE id = ?", (json.dumps(submitted_files, ensure_ascii=False), session_id))
+
     # 1. Zero-Token Gatekeeper (AST + Regex secrets + signature)
-    gate_res = run_zero_token_gate(req.code, lab.get("required_symbols"))
+    gate_parts = [run_zero_token_gate(f["content"]) for f in submitted_files if f["editable"]] if submitted_files else [run_zero_token_gate(req.code, lab.get("required_symbols"))]
+    if submitted_files and lab.get("required_symbols"):
+        symbol_gate = run_zero_token_gate(review_code, lab.get("required_symbols"))
+        if not symbol_gate["passed"]:
+            gate_parts.append(symbol_gate)
+    gate_res = {"passed": all(g["passed"] for g in gate_parts), "issues": [i for g in gate_parts for i in g.get("issues", [])], "estimated_saved_tokens": sum(g.get("estimated_saved_tokens", 0) for g in gate_parts)}
     if not gate_res["passed"]:
         saved_tok = int(gate_res["estimated_saved_tokens"])
         record_token_ledger(
@@ -421,12 +456,12 @@ def submit_code(session_id: str, req: SubmitCodeRequest, current_user: Dict = De
         }
     else:
         # 2. Process-Isolated Test Harness
-        sandbox_res = run_isolated_harness(lab["id"], req.code)
+        sandbox_res = run_isolated_harness(lab["id"], primary, (submitted_files or None) if lab.get("is_custom") else None)
         # 3. Multi-Agent Code Review
         agent_review = architect_code_review(
             session_id=session_id,
             lab=lab,
-            current_code=req.code,
+            current_code=review_code,
             diff_text=diff_text,
             sandbox_result=sandbox_res,
             chat_history=messages,
@@ -505,7 +540,7 @@ def submit_code(session_id: str, req: SubmitCodeRequest, current_user: Dict = De
         session_id=session_id,
         lab_id=row["lab_id"],
         prev_code=prev_code,
-        new_code=req.code,
+        new_code=stored_code,
         sandbox_passed=bool(sandbox_res.get("passed")),
         detected_rules=list(sandbox_res.get("detected_rule_codes", [])),
     )
@@ -523,7 +558,7 @@ def submit_code(session_id: str, req: SubmitCodeRequest, current_user: Dict = De
                 new_id("sub"),
                 session_id,
                 round_no,
-                req.code,
+                stored_code,
                 diff_text,
                 1 if gate_res["passed"] else 0,
                 json.dumps(gate_res["issues"], ensure_ascii=False),
@@ -549,7 +584,7 @@ def submit_code(session_id: str, req: SubmitCodeRequest, current_user: Dict = De
             WHERE id = ?
             """,
             (
-                req.code,
+                stored_code,
                 next_step,
                 max(0, req.paste_events_count),
                 json.dumps(messages, ensure_ascii=False),

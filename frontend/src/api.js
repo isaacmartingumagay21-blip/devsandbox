@@ -128,10 +128,10 @@ export const api = {
       method: "POST",
       body: JSON.stringify({ level, code }),
     }),
-  submitCode: (sessionId, code, pasteEventsCount = 0) =>
+  submitCode: (sessionId, code, pasteEventsCount = 0, projectFiles = undefined) =>
     request(`/intern/sessions/${sessionId}/submit`, {
       method: "POST",
-      body: JSON.stringify({ code, paste_events_count: pasteEventsCount }),
+      body: JSON.stringify({ code, paste_events_count: pasteEventsCount, project_files: projectFiles }),
     }),
   submitStageDeliverable: (sessionId, stageName, content) =>
     request(`/intern/sessions/${sessionId}/stage-deliverable`, {

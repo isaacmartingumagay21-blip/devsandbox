@@ -203,6 +203,7 @@ CREATE TABLE IF NOT EXISTS custom_labs (
     test_harness_code TEXT NOT NULL,
     reference_code TEXT NOT NULL DEFAULT '',
     required_symbols_json TEXT NOT NULL DEFAULT '[]',
+    project_files_json TEXT NOT NULL DEFAULT '[]',
     created_at TEXT NOT NULL
 );
 """
@@ -227,6 +228,13 @@ def _create_schema_and_seed(conn: sqlite3.Connection) -> None:
         conn.execute("ALTER TABLE sessions ADD COLUMN user_id TEXT NOT NULL DEFAULT ''")
     if "stage_deliverables_json" not in sess_cols:
         conn.execute("ALTER TABLE sessions ADD COLUMN stage_deliverables_json TEXT NOT NULL DEFAULT '{}'")
+
+    lab_cols = {r[1] for r in conn.execute("PRAGMA table_info(custom_labs)").fetchall()}
+    if "project_files_json" not in lab_cols:
+        conn.execute("ALTER TABLE custom_labs ADD COLUMN project_files_json TEXT NOT NULL DEFAULT '[]'")
+
+    if "project_files_json" not in sess_cols:
+        conn.execute("ALTER TABLE sessions ADD COLUMN project_files_json TEXT NOT NULL DEFAULT '[]'")
 
     norm_cols = {r[1] for r in conn.execute("PRAGMA table_info(enterprise_norms)").fetchall()}
     for col_name, col_ddl in (

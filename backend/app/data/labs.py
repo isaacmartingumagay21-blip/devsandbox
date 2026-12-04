@@ -562,7 +562,7 @@ def _row_to_lab_dict(row: Dict) -> Dict:
         ],
         "pm_incident_event": None,
         "starter_code": row["starter_code"],
-        "project_files": [
+        "project_files": json.loads(row.get("project_files_json") or "[]") or [
             {
                 "path": "candidate.py",
                 "editable": True,

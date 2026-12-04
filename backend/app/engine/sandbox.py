@@ -292,7 +292,7 @@ print(json.dumps({
 '''
 
 
-def run_isolated_harness(lab_id: str, candidate_code: str) -> Dict:
+def run_isolated_harness(lab_id: str, candidate_code: str, project_files=None) -> Dict:
     """Execute candidate code inside an isolated temp directory with 5s timeout."""
     custom_tests_src = None
     if lab_id in HARNESS_BY_LAB:
@@ -315,7 +315,21 @@ def run_isolated_harness(lab_id: str, candidate_code: str) -> Dict:
 
     with tempfile.TemporaryDirectory(prefix="devsandbox_run_") as tmpdir:
         tmp = Path(tmpdir)
-        (tmp / "candidate.py").write_text(candidate_code, encoding="utf-8")
+        files = project_files or [{"path": "candidate.py", "editable": True, "content": candidate_code}]
+        for item in files:
+            rel = Path(str(item.get("path", "candidate.py")))
+            if rel.is_absolute() or ".." in rel.parts:
+                continue
+            target = tmp / rel
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text(str(item.get("content", "")), encoding="utf-8")
+        if not (tmp / "candidate.py").exists():
+            (tmp / "candidate.py").write_text(candidate_code, encoding="utf-8")
+        for pkg in list(tmp.rglob("*.py")):
+            parent = pkg.parent
+            while parent != tmp:
+                (parent / "__init__.py").touch(exist_ok=True)
+                parent = parent.parent
         if custom_tests_src is not None:
             (tmp / "custom_tests.py").write_text(custom_tests_src, encoding="utf-8")
         (tmp / "harness.py").write_text(harness_src, encoding="utf-8")

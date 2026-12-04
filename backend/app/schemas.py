@@ -68,6 +68,7 @@ class HintRequest(BaseModel):
 class SubmitCodeRequest(BaseModel):
     code: str
     paste_events_count: int = 0
+    project_files: Optional[List[Dict[str, object]]] = None
 
 
 class TargetedQASubmitItem(BaseModel):
@@ -93,6 +94,7 @@ class CreateCustomLabRequest(BaseModel):
     brief: str = Field(..., min_length=10)
     incident_logs: str = ""
     starter_code: str = Field(..., min_length=5)
+    project_files: Optional[List[Dict[str, object]]] = None
     test_harness_code: str = Field(..., min_length=5)
     reference_code: str = ""
     required_symbols: Optional[List[str]] = None

@@ -128,6 +128,7 @@ export default function InternWorkbench({
 
   // Coding & Verification state
   const [code, setCode] = useState("");
+  const [workingFiles, setWorkingFiles] = useState([]);
   const [activeFilePath, setActiveFilePath] = useState("");
   const [chatInput, setChatInput] = useState("");
   const [loadingSubmit, setLoadingSubmit] = useState(false);
@@ -253,6 +254,7 @@ export default function InternWorkbench({
     const files = data.project_files || [];
     const editableFile = files.find((f) => f.editable) || files[0];
     setActiveFilePath(editableFile?.path || "candidate.py");
+    setWorkingFiles(files);
     setInternName(data.intern_name || currentUser?.display_name || "李同学");
     onSelectTaskId?.(data.task_id);
     setQaStarted(false);
@@ -378,7 +380,11 @@ export default function InternWorkbench({
     if (!session || loadingSubmit) return;
     setLoadingSubmit(true);
     try {
-      const updated = await api.submitCode(session.session_id, code, pasteCount);
+      const submittedFiles = workingFiles.map((f) => ({
+        ...f,
+        content: f.path === activeFilePath && f.editable ? code : f.content,
+      }));
+      const updated = await api.submitCode(session.session_id, code, pasteCount, submittedFiles);
       setSession(updated);
       setPasteCount(0);
       loadMySessions();
@@ -1187,6 +1193,7 @@ export default function InternWorkbench({
                   type="button"
                   onClick={() => {
                     setCode(session.starter_code || "");
+                    setWorkingFiles(session.starter_project_files || session.project_files || []);
                     if (editableFile) setActiveFilePath(editableFile.path);
                   }}
                   className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50"
@@ -1251,7 +1258,11 @@ export default function InternWorkbench({
                         <button
                           key={pf.path}
                           type="button"
-                          onClick={() => setActiveFilePath(pf.path)}
+                          onClick={() => {
+                            if (activeFile?.editable) setWorkingFiles((prev) => prev.map((f) => f.path === activeFile.path ? { ...f, content: code } : f));
+                            setActiveFilePath(pf.path);
+                            if (pf.editable) setCode(workingFiles.find((f) => f.path === pf.path)?.content || pf.content || "");
+                          }}
                           className={`flex w-full items-center justify-between gap-1.5 rounded-lg px-2 py-1.5 text-left font-mono text-xs transition ${
                             isSel
                               ? "bg-slate-900 font-semibold text-white"
@@ -1289,7 +1300,7 @@ export default function InternWorkbench({
                     {editableFile && (
                       <button
                         type="button"
-                        onClick={() => setActiveFilePath(editableFile.path)}
+                        onClick={() => { setActiveFilePath(editableFile.path); setCode(workingFiles.find((f) => f.path === editableFile.path)?.content ?? editableFile.content ?? ""); }}
                         className="rounded bg-slate-700 px-2 py-0.5 text-xs font-semibold text-white hover:bg-slate-600"
                       >
                         回到 {editableFile.path}
@@ -1324,7 +1335,10 @@ export default function InternWorkbench({
                     <textarea
                       value={code}
                       wrap="off"
-                      onChange={(e) => setCode(e.target.value)}
+                      onChange={(e) => {
+                        setCode(e.target.value);
+                        setWorkingFiles((prev) => prev.map((f) => f.path === activeFilePath ? { ...f, content: e.target.value } : f));
+                      }}
                       onScroll={(e) => {
                         if (gutterRef.current) {
                           gutterRef.current.scrollTop = e.target.scrollTop;

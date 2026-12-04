@@ -93,6 +93,11 @@ export default function EnterprisePortal({
   const [customLabStarter, setCustomLabStarter] = useState(
     'def calc_tiered_order(amount: float, coupon_off: float) -> float:\n    """计算优惠后实付金额，禁止出现负数资损与非法入参。"""\n    # TODO: 补充非法入参拦截与最低 0.0 元兜底逻辑\n    return amount - coupon_off\n'
   );
+  const [customProjectFiles, setCustomProjectFiles] = useState([
+    { path: "candidate.py", editable: true, content: 'def calc_tiered_order(amount: float, coupon_off: float) -> float:\n    """计算优惠后实付金额，禁止出现负数资损与非法入参。"""\n    # TODO: 补充非法入参拦截与最低 0.0 元兜底逻辑\n    return amount - coupon_off\n' },
+    { path: "app/__init__.py", editable: false, content: "" },
+  ]);
+  const [activeCustomFile, setActiveCustomFile] = useState("candidate.py");
   const [customLabTests, setCustomLabTests] = useState(
     'from candidate import calc_tiered_order\n\nassert calc_tiered_order(100.0, 20.0) == 80.0, "正常满减计算错误"\nassert calc_tiered_order(10.0, 50.0) == 0.0, "存在负实付资损漏洞！优惠后不能低于 0"\ntry:\n    calc_tiered_order(-5.0, 0.0)\n    raise AssertionError("负数订单金额应抛出 ValueError")\nexcept ValueError:\n    pass\n'
   );
@@ -317,8 +322,15 @@ export default function EnterprisePortal({
     setCustomLabStarter(
       'def calc_tiered_order(amount: float, coupon_off: float) -> float:\n    """计算优惠后实付金额，禁止出现负数资损与非法入参。"""\n    # TODO: 补充非法入参拦截与最低 0.0 元兜底逻辑\n    return round(amount - coupon_off, 2)\n'
     );
+    setCustomProjectFiles([
+      { path: "app/validators.py", editable: false, content: "def validate_amount(amount, coupon_off):\n    if amount < 0 or coupon_off < 0:\n        raise ValueError('金额不能为负数')\n" },
+      { path: "candidate.py", editable: false, content: 'def calc_tiered_order(amount: float, coupon_off: float) -> float:\n    """旧版示例，当前目标实现位于 app/pricing.py。"""\n    return amount - coupon_off\n' },
+      { path: "app/__init__.py", editable: false, content: "" },
+      { path: "app/pricing.py", editable: true, content: "from app.validators import validate_amount\n\ndef calc_tiered_order(amount: float, coupon_off: float) -> float:\n    validate_amount(amount, coupon_off)\n    return round(max(0.0, amount - coupon_off), 2)\n" },
+    ]);
+    setActiveCustomFile("app/pricing.py");
     setCustomLabTests(
-      'from candidate import calc_tiered_order\n\nassert calc_tiered_order(100.0, 20.0) == 80.0, "正常满减计算错误"\nassert calc_tiered_order(10.0, 50.0) == 0.0, "出现负实付资损！实付不能小于 0"\ntry:\n    calc_tiered_order(-5.0, 0.0)\n    raise AssertionError("负数订单金额未抛出 ValueError")\nexcept ValueError:\n    pass\n'
+      'from app.pricing import calc_tiered_order\n\nassert calc_tiered_order(100.0, 20.0) == 80.0, "正常满减计算错误"\nassert calc_tiered_order(10.0, 50.0) == 0.0, "出现负实付资损！实付不能小于 0"\ntry:\n    calc_tiered_order(-5.0, 0.0)\n    raise AssertionError("负数订单金额未抛出 ValueError")\nexcept ValueError:\n    pass\n'
     );
   };
 
@@ -334,7 +346,8 @@ export default function EnterprisePortal({
         project_state: customLabState,
         brief: customLabBrief.trim(),
         incident_logs: customLabLogs.trim(),
-        starter_code: customLabStarter,
+        starter_code: (customProjectFiles.find((f) => f.editable)?.content || customLabStarter),
+        project_files: customProjectFiles,
         test_harness_code: customLabTests,
       });
       await onLabCreated?.();
@@ -395,6 +408,46 @@ export default function EnterprisePortal({
   };
 
   const weightSum = Object.values(weights).reduce((a, b) => a + Number(b || 0), 0);
+  const selectedCustomFile = customProjectFiles.find((f) => f.path === activeCustomFile) || customProjectFiles[0];
+  const updateCustomFile = (patch) => {
+    setCustomProjectFiles((prev) => prev.map((f) => f.path === activeCustomFile ? { ...f, ...patch } : f));
+    if (activeCustomFile === customProjectFiles.find((f) => f.editable)?.path && patch.content !== undefined) setCustomLabStarter(patch.content);
+  };
+  const addCustomFile = () => {
+    let n = 1;
+    let path = `app/new_module_${n}.py`;
+    while (customProjectFiles.some((f) => f.path === path)) path = `app/new_module_${++n}.py`;
+    setCustomProjectFiles((prev) => [...prev, { path, editable: true, content: "" }]);
+    setActiveCustomFile(path);
+  };
+  const importCustomFiles = async (files) => {
+    const imported = await Promise.all(Array.from(files).filter((f) => f.name.endsWith(".py")).map(async (file) => ({
+      path: (file.webkitRelativePath || file.name).replace(/^[^/]+\//, "").replace(/\\/g, "/"),
+      editable: true,
+      content: await file.text(),
+    })));
+    if (!imported.length) return;
+    setCustomProjectFiles((prev) => {
+      const merged = new Map(prev.map((f) => [f.path, f]));
+      imported.forEach((f) => merged.set(f.path, f));
+      return Array.from(merged.values());
+    });
+    setActiveCustomFile(imported[0].path);
+  };
+  const generateCustomTests = () => {
+    const files = customProjectFiles.filter((f) => f.editable);
+    const rows = ["\"\"\"自动生成的验收测试草稿：先验证模块可导入、公开函数/类存在，再按需求补充业务输入与预期结果。\"\"\"", "import importlib", ""];
+    files.forEach((f, index) => {
+      const moduleName = f.path.replace(/\.py$/, "").replace(/\\/g, "/").replace(/\//g, ".").replace(/(^|\.)__init__$/, "").replace(/^\.+|\.+$/g, "");
+      if (!moduleName) return;
+      const names = [...f.content.matchAll(/^\s*(?:async\s+)?def\s+([A-Za-z_]\w*)|^\s*class\s+([A-Za-z_]\w*)/gm)].map((m) => m[1] || m[2]).filter((n) => !n.startsWith("_"));
+      rows.push(`module_${index} = importlib.import_module(${JSON.stringify(moduleName)})`);
+      names.forEach((name) => rows.push(`assert hasattr(module_${index}, ${JSON.stringify(name)}), ${JSON.stringify(`${moduleName}.${name} 应存在`)}`));
+      rows.push("");
+    });
+    setCustomLabTests(rows.join("\n").trim() + "\n");
+    onShowToast?.("已生成测试草稿；请补充业务输入和预期结果后保存。", "info");
+  };
 
   return (
     <div className="w-full space-y-6">
@@ -457,7 +510,7 @@ export default function EnterprisePortal({
                   发布实训 / 考核任务与自定义课题
                 </h2>
                 <p className="mt-1 text-xs text-neutral-600">
-                  可直接使用内置黄金课题与模板快速发题，也可新建企业自有项目代码与断言测试脚本。
+                  可直接使用内置课题快速发题，也可导入项目文件并配置自动判卷用例。
                 </p>
               </div>
               <div className="flex flex-wrap items-center gap-1.5 rounded-lg border border-neutral-200 bg-neutral-100 p-1">
@@ -490,7 +543,7 @@ export default function EnterprisePortal({
               <div className="mt-5 space-y-5">
                 <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-neutral-200 bg-neutral-50 px-4 py-2.5 text-xs">
                   <span className="text-neutral-700">
-                    上传您的业务需求、初始代码与 Python <span className="font-mono">assert</span> 验收脚本；学生提交后将在独立子进程中跑您的真实断言。
+                    填写业务需求，组织项目文件并设置自动判卷用例；学生提交后系统会自动运行检查。
                   </span>
                   <button
                     type="button"
@@ -557,25 +610,49 @@ export default function EnterprisePortal({
 
                   <div className="space-y-4 lg:col-span-7">
                     <div>
-                      <div className="mb-1 flex items-center justify-between text-xs">
-                        <label className="font-semibold text-neutral-800">
-                          初始项目代码（<span className="font-mono">candidate.py</span>）
-                        </label>
-                        <span className="text-xs text-neutral-500">实习生进入后在此代码基础上作答</span>
+                      <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+                        <div>
+                          <label className="text-xs font-semibold text-neutral-800">项目文件</label>
+                          <p className="mt-0.5 text-[11px] text-neutral-500">可导入多个 Python 文件，并设置学生可修改或只读参考。</p>
+                        </div>
+                        <div className="flex gap-2">
+                          <label className="cursor-pointer rounded-md border border-neutral-300 bg-white px-2.5 py-1.5 text-xs font-medium hover:bg-neutral-50">
+                            导入 .py 文件
+                            <input type="file" accept=".py,text/x-python" multiple className="hidden" onChange={(e) => { importCustomFiles(e.target.files); e.target.value = ""; }} />
+                          </label>
+                          <label className="cursor-pointer rounded-md border border-neutral-300 bg-white px-2.5 py-1.5 text-xs font-medium hover:bg-neutral-50">
+                            导入项目文件夹
+                            <input type="file" accept=".py,text/x-python" multiple webkitdirectory="" directory="" className="hidden" onChange={(e) => { importCustomFiles(e.target.files); e.target.value = ""; }} />
+                          </label>
+                          <button type="button" onClick={addCustomFile} className="rounded-md border border-neutral-300 bg-white px-2.5 py-1.5 text-xs font-medium hover:bg-neutral-50">+ 新增模块</button>
+                        </div>
                       </div>
-                      <textarea
-                        rows={6}
-                        value={customLabStarter}
-                        onChange={(e) => setCustomLabStarter(e.target.value)}
-                        className="w-full rounded-lg border border-neutral-300 bg-neutral-950 p-3 font-mono text-xs leading-relaxed text-neutral-100"
-                      />
+                      <div className="overflow-hidden rounded-lg border border-neutral-300">
+                        <div className="flex flex-wrap content-start gap-1.5 border-b border-neutral-200 bg-neutral-50 p-2">
+                          {customProjectFiles.map((f) => (
+                            <div key={f.path} className={`flex items-center gap-1 rounded-md border px-2 py-1 ${activeCustomFile === f.path ? "border-neutral-800 bg-white" : "border-neutral-200 bg-white"}`}>
+                              <button type="button" onClick={() => setActiveCustomFile(f.path)} className="max-w-36 truncate font-mono text-[11px]">{f.path}</button>
+                              <button type="button" onClick={() => setCustomProjectFiles((prev) => prev.map((item) => item.path === f.path ? { ...item, editable: !item.editable } : item))} className={`rounded px-1 py-0.5 text-[10px] ${f.editable ? "bg-emerald-100 text-emerald-800" : "bg-neutral-200 text-neutral-600"}`}>{f.editable ? "待修改目标" : "只读上下文"}</button>
+                              {customProjectFiles.length > 1 && <button type="button" aria-label={`删除 ${f.path}`} onClick={() => { setCustomProjectFiles((prev) => prev.filter((item) => item.path !== f.path)); if (activeCustomFile === f.path) setActiveCustomFile(customProjectFiles.find((item) => item.path !== f.path)?.path || ""); }} className="px-1 text-neutral-400 hover:text-red-600">×</button>}
+                            </div>
+                          ))}
+                        </div>
+                        {selectedCustomFile && <div className="bg-neutral-950">
+                          <div className="border-b border-neutral-800 px-3 py-2 font-mono text-[11px] text-neutral-400"><input key={selectedCustomFile.path} defaultValue={selectedCustomFile.path} aria-label="项目文件路径" className="w-full rounded bg-neutral-800 px-2 py-1 text-neutral-100" onBlur={(e) => {
+                            const path = e.target.value.trim().replace(/\\/g, "/");
+                            if (!/^[A-Za-z_]\w*(?:\/[A-Za-z_]\w*)*\.py$/.test(path) || customProjectFiles.some((f) => f.path === path && f.path !== selectedCustomFile.path)) { e.target.value = selectedCustomFile.path; onShowToast?.("请输入不重复的 Python 模块路径，如 app/service.py", "error"); return; }
+                            setCustomProjectFiles((prev) => prev.map((f) => f.path === selectedCustomFile.path ? { ...f, path } : f)); setActiveCustomFile(path);
+                          }} /></div>
+                          <textarea rows={10} value={selectedCustomFile.content} onChange={(e) => updateCustomFile({ content: e.target.value })}  className={`w-full p-3 font-mono text-xs leading-relaxed text-neutral-100 ${selectedCustomFile.editable ? "bg-neutral-950" : "bg-neutral-900 text-neutral-400"}`} />
+                        </div>}
+                      </div>
                     </div>
                     <div>
                       <div className="mb-1 flex items-center justify-between text-xs">
                         <label className="font-semibold text-neutral-800">
-                          隔离沙盒验收断言脚本（<span className="font-mono">custom_tests.py</span>）
+                          自动判卷测试用例（<span className="font-mono">custom_tests.py</span>）
                         </label>
-                        <span className="text-xs text-neutral-500">须经 0 词元安全门禁检验，支持标准 assert</span>
+                        <button type="button" onClick={generateCustomTests} className="rounded-md border border-neutral-300 bg-white px-2 py-1 text-xs font-medium hover:bg-neutral-50">根据项目代码生成测试草稿</button>
                       </div>
                       <textarea
                         rows={8}
@@ -583,6 +660,7 @@ export default function EnterprisePortal({
                         onChange={(e) => setCustomLabTests(e.target.value)}
                         className="w-full rounded-lg border border-neutral-300 bg-neutral-950 p-3 font-mono text-xs leading-relaxed text-emerald-300"
                       />
+                      <p className="mt-1 text-[11px] text-neutral-500">草稿会检查模块可导入和公开接口存在；请结合业务需求补充输入值与预期结果。</p>
                     </div>
                   </div>
                 </div>
