@@ -81,7 +81,7 @@ export default function CertificateModal({ open, onClose, data }) {
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-neutral-950/50 p-4">
-      <div className="relative max-h-[90vh] w-full max-w-3xl overflow-y-auto rounded-2xl border border-neutral-200 bg-white shadow-[0_8px_24px_rgba(0,0,0,0.08)]">
+      <div className="relative max-h-[90vh] w-full max-w-4xl overflow-y-auto rounded-2xl border border-neutral-200 bg-white shadow-[0_8px_24px_rgba(0,0,0,0.08)]">
         <div className="flex items-center justify-between border-b border-neutral-200 px-6 py-4">
           <div className="flex items-center gap-2.5">
             <ShieldCheck className="h-5 w-5 text-neutral-700" strokeWidth={1.6} />
@@ -190,7 +190,7 @@ export default function CertificateModal({ open, onClose, data }) {
                   {radarData.map((item) => (
                     <span
                       key={item.subject}
-                      className="rounded-md border border-neutral-200 bg-white px-2 py-0.5 text-[11px] text-neutral-700"
+                      className="rounded-md border border-neutral-200 bg-white px-2 py-0.5 text-xs text-neutral-700"
                     >
                       {item.subject}{" "}
                       <span className="font-mono font-semibold tabular-nums text-neutral-900">

@@ -7,7 +7,9 @@
   body {
     background-color: #fafafa;
     color: #171717;
-    -webkit-font-smoothing: antialiased;
+    font-size: 15px;
+    line-height: 1.55;
+    text-rendering: optimizeLegibility;
   }
 }
 

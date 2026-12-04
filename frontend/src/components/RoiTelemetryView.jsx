@@ -51,7 +51,7 @@ export default function RoiTelemetryView({ isActive, onShowToast }) {
   const cachePct = Math.round((data.cumulative_cache_hit_rate || 0) * 100);
 
   return (
-    <div className="mx-auto max-w-6xl space-y-5">
+    <div className="mx-auto max-w-[1440px] space-y-5">
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-neutral-200 pb-3">
         <div>
           <h2 className="text-sm font-semibold text-neutral-900">
@@ -178,11 +178,11 @@ export default function RoiTelemetryView({ isActive, onShowToast }) {
               </div>
               <p className="mt-1 leading-relaxed text-neutral-600">
                 轻量对话走{" "}
-                <code className="rounded border border-neutral-200 bg-white px-1 py-0.5 font-mono text-[11px] text-neutral-900">
+                <code className="rounded border border-neutral-200 bg-white px-1 py-0.5 font-mono text-xs text-neutral-900">
                   deepseek-chat
                 </code>
                 ，深度仲裁与追问走{" "}
-                <code className="rounded border border-neutral-200 bg-white px-1 py-0.5 font-mono text-[11px] text-neutral-900">
+                <code className="rounded border border-neutral-200 bg-white px-1 py-0.5 font-mono text-xs text-neutral-900">
                   deepseek-reasoner
                 </code>
                 ，并支持接入人民词元工厂网关。

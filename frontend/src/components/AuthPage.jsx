@@ -132,7 +132,7 @@ export default function AuthPage({ status, onAuthenticated }) {
                   <span className="mt-2 text-xs font-semibold text-neutral-900">
                     学生 / 实习生
                   </span>
-                  <span className="mt-0.5 text-[11px] text-neutral-500">
+                  <span className="mt-0.5 text-xs text-neutral-500">
                     进入工作台排障与开发
                   </span>
                 </button>
@@ -154,7 +154,7 @@ export default function AuthPage({ status, onAuthenticated }) {
                   <span className="mt-2 text-xs font-semibold text-neutral-900">
                     企业主管 / HR
                   </span>
-                  <span className="mt-0.5 text-[11px] text-neutral-500">
+                  <span className="mt-0.5 text-xs text-neutral-500">
                     发布任务与验收审核
                   </span>
                 </button>
@@ -247,7 +247,7 @@ export default function AuthPage({ status, onAuthenticated }) {
 
         {/* Quiet Demo Account Presets */}
         <div className="mt-5 rounded-xl border border-neutral-200 bg-neutral-50 p-3">
-          <div className="mb-2 text-[11px] font-medium text-neutral-500">
+          <div className="mb-2 text-xs font-medium text-neutral-500">
             预置演示账号（点击填入）
           </div>
           <div className="grid grid-cols-2 gap-2">
@@ -259,7 +259,7 @@ export default function AuthPage({ status, onAuthenticated }) {
               <GraduationCap className="mt-0.5 h-3.5 w-3.5 shrink-0 text-neutral-500" strokeWidth={1.6} />
               <div>
                 <div className="font-medium text-neutral-900">学生账号</div>
-                <div className="font-mono text-[11px] text-neutral-500">student / 123456</div>
+                <div className="font-mono text-xs text-neutral-500">student / 123456</div>
               </div>
             </button>
             <button
@@ -270,7 +270,7 @@ export default function AuthPage({ status, onAuthenticated }) {
               <Briefcase className="mt-0.5 h-3.5 w-3.5 shrink-0 text-neutral-500" strokeWidth={1.6} />
               <div>
                 <div className="font-medium text-neutral-900">企业账号</div>
-                <div className="font-mono text-[11px] text-neutral-500">enterprise / 123456</div>
+                <div className="font-mono text-xs text-neutral-500">enterprise / 123456</div>
               </div>
             </button>
           </div>

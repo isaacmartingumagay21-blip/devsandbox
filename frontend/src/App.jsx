@@ -136,7 +136,7 @@ export default function App() {
     <div className="min-h-screen bg-[#fafafa] text-neutral-900">
       {/* Quiet Developer Top Bar */}
       <header className="z-30 border-b border-neutral-200 bg-white md:sticky md:top-0">
-        <div className="mx-auto flex max-w-[1480px] flex-wrap items-center justify-between gap-3 px-6 py-2.5">
+        <div className="mx-auto flex max-w-[1640px] flex-wrap items-center justify-between gap-3 px-6 py-3 lg:px-10">
           <div className="flex items-center gap-3">
             <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-neutral-900 text-white">
               <Terminal className="h-4 w-4" strokeWidth={1.6} />
@@ -145,7 +145,7 @@ export default function App() {
               <h1 className="text-sm font-semibold text-neutral-900">
                 职境工坊 DevSandbox
               </h1>
-              <p className="hidden text-[11px] text-neutral-500 sm:block">
+              <p className="hidden text-xs text-neutral-600 sm:block">
                 企业研发实训与交付验收系统
               </p>
             </div>
@@ -258,7 +258,7 @@ export default function App() {
       )}
 
       {/* Role-Aware Main Content */}
-      <main className="mx-auto max-w-[1480px] p-6">
+      <main className="mx-auto max-w-[1640px] px-6 py-6 lg:px-10">
         {isIntern && (
           <InternWorkbench
             tasks={tasks}

@@ -578,7 +578,7 @@ export default function InternWorkbench({
   // ==================== VIEW A: TASK HUB (SEPARATED INVITE VS BUILT-IN LABS) ====================
   if (viewMode === "hub" || !session) {
     return (
-      <div className="mx-auto max-w-6xl space-y-5">
+      <div className="mx-auto max-w-[1440px] space-y-5">
         {/* Welcome / Identity Header */}
         <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-neutral-200 bg-white px-5 py-4">
           <div className="flex items-center gap-3">
@@ -610,7 +610,7 @@ export default function InternWorkbench({
         <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
           <section className="flex flex-col justify-between rounded-xl border border-neutral-200 bg-white p-5 lg:col-span-5">
             <div>
-              <div className="inline-flex items-center gap-1.5 rounded-md border border-neutral-200 bg-neutral-50 px-2 py-0.5 text-[11px] font-medium text-neutral-700">
+              <div className="inline-flex items-center gap-1.5 rounded-md border border-neutral-200 bg-neutral-50 px-2 py-0.5 text-xs font-medium text-neutral-700">
                 <KeyRound className="h-3 w-3" strokeWidth={1.6} />
                 入口 1 · 企业考核口令
               </div>
@@ -648,7 +648,7 @@ export default function InternWorkbench({
           {/* Dedicated 2: Built-in Practice Labs */}
           <section className="rounded-xl border border-neutral-200 bg-white p-5 lg:col-span-7">
             <div className="flex items-center justify-between gap-2">
-              <div className="inline-flex items-center gap-1.5 rounded-md border border-neutral-200 bg-neutral-50 px-2 py-0.5 text-[11px] font-medium text-neutral-700">
+              <div className="inline-flex items-center gap-1.5 rounded-md border border-neutral-200 bg-neutral-50 px-2 py-0.5 text-xs font-medium text-neutral-700">
                 <BookOpen className="h-3 w-3" strokeWidth={1.6} />
                 入口 2 · 内置实训靶场
               </div>
@@ -665,10 +665,10 @@ export default function InternWorkbench({
                   >
                     <div>
                       <div className="flex items-center justify-between gap-1.5">
-                        <span className="rounded border border-neutral-200 bg-white px-1.5 py-0.5 text-[11px] font-medium text-neutral-700">
+                        <span className="rounded border border-neutral-200 bg-white px-1.5 py-0.5 text-xs font-medium text-neutral-700">
                           {t.state_label}
                         </span>
-                        <span className="font-mono text-[11px] text-neutral-500">
+                        <span className="font-mono text-xs text-neutral-500">
                           {t.invite_code}
                         </span>
                       </div>
@@ -679,7 +679,7 @@ export default function InternWorkbench({
                         {stages.map((st, idx) => (
                           <div
                             key={st}
-                            className="flex items-center justify-between text-[11px] text-neutral-600"
+                            className="flex items-center justify-between text-xs text-neutral-600"
                           >
                             <span className="truncate">
                               {idx + 1}. {st}
@@ -745,7 +745,7 @@ export default function InternWorkbench({
                       <div className="truncate text-xs font-medium text-neutral-900">
                         [{ms.invite_code}] {ms.task_title}
                       </div>
-                      <div className="mt-1 flex items-center gap-2 text-[11px] text-neutral-500">
+                      <div className="mt-1 flex items-center gap-2 text-xs text-neutral-500">
                         <span>{ms.mode === "exam" ? "正式考核" : "训练模式"}</span>
                         <span>·</span>
                         <span className="font-mono font-semibold tabular-nums text-neutral-700">
@@ -755,7 +755,7 @@ export default function InternWorkbench({
                         </span>
                       </div>
                     </div>
-                    <span className={`shrink-0 rounded-md border px-2 py-0.5 text-[11px] font-medium ${verdictCls}`}>
+                    <span className={`shrink-0 rounded-md border px-2 py-0.5 text-xs font-medium ${verdictCls}`}>
                       {verdictText}
                     </span>
                   </button>
@@ -799,7 +799,7 @@ export default function InternWorkbench({
   };
 
   return (
-    <div className="mx-auto max-w-6xl space-y-4 pb-8">
+    <div className="mx-auto max-w-[1560px] space-y-4 pb-8">
       {/* Compact Session Header */}
       <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-neutral-200 bg-white px-4 py-3">
         <div className="flex flex-wrap items-center gap-2.5">
@@ -816,7 +816,7 @@ export default function InternWorkbench({
           </span>
           <h2 className="text-sm font-semibold text-neutral-900">{session.task_title}</h2>
           <span
-            className={`rounded-md px-2 py-0.5 text-[11px] font-medium ${
+            className={`rounded-md px-2 py-0.5 text-xs font-medium ${
               session.mode === "exam"
                 ? "bg-red-50 text-red-700"
                 : "bg-emerald-50 text-emerald-700"
@@ -895,7 +895,7 @@ export default function InternWorkbench({
                 <div className="min-w-0">
                   <div className="flex items-center gap-1.5 text-xs font-semibold text-neutral-900">
                     <span
-                      className={`inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-md font-mono text-[11px] ${
+                      className={`inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-md font-mono text-xs ${
                         isCurrent
                           ? "bg-neutral-900 text-white"
                           : earned !== null
@@ -907,12 +907,12 @@ export default function InternWorkbench({
                     </span>
                     <span className="truncate">{st}</span>
                   </div>
-                  <div className="mt-0.5 pl-6 text-[11px] tabular-nums text-neutral-500">
+                  <div className="mt-0.5 pl-6 text-xs tabular-nums text-neutral-500">
                     权重 {weight}%
                   </div>
                 </div>
                 <span
-                  className={`shrink-0 rounded-md px-2 py-0.5 font-mono text-[11px] font-medium tabular-nums ${
+                  className={`shrink-0 rounded-md px-2 py-0.5 font-mono text-xs font-medium tabular-nums ${
                     earned !== null
                       ? earned >= 75
                         ? "bg-emerald-50 text-emerald-800"
@@ -982,7 +982,7 @@ export default function InternWorkbench({
                           : "mr-4 border-neutral-200 bg-neutral-50 text-neutral-800"
                       }`}
                     >
-                      <div className="mb-0.5 text-[11px] font-semibold text-neutral-700">
+                      <div className="mb-0.5 text-xs font-semibold text-neutral-700">
                         {m.speaker}
                       </div>
                       <div className="whitespace-pre-wrap">{renderInlineCode(m.content)}</div>
@@ -1000,7 +1000,7 @@ export default function InternWorkbench({
                       type="button"
                       disabled={loadingChat}
                       onClick={() => sendChatMessage(q)}
-                      className="rounded-md border border-neutral-200 bg-neutral-50 px-2 py-1 text-[11px] font-medium text-neutral-700 transition-colors hover:bg-neutral-100"
+                      className="rounded-md border border-neutral-200 bg-neutral-50 px-2 py-1 text-xs font-medium text-neutral-700 transition-colors hover:bg-neutral-100"
                     >
                       {q}
                     </button>
@@ -1156,7 +1156,7 @@ export default function InternWorkbench({
                 <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-xs font-semibold text-slate-700">
                   权重 {currentStageWeight}%
                 </span>
-                <span className="text-[11px] text-slate-400">长行可横向滚动</span>
+                <span className="text-xs text-slate-400">长行可横向滚动</span>
                 {pasteCount > 0 && (
                   <span className="rounded bg-amber-100 px-2 py-0.5 text-xs font-semibold text-amber-800">
                     粘贴监测：{pasteCount} 次
@@ -1219,7 +1219,7 @@ export default function InternWorkbench({
             {(session.memory_context?.recalled_decisions || []).length > 0 && (
               <div className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-200 bg-amber-50/70 px-3 py-2 text-xs text-neutral-800">
                 <div className="flex flex-wrap items-center gap-2">
-                  <span className="rounded bg-amber-100 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-amber-900">
+                  <span className="rounded bg-amber-100 px-1.5 py-0.5 font-mono text-xs font-semibold text-amber-900">
                     团队经验唤醒 · {session.memory_context.recalled_decisions[0].incident_ref}
                   </span>
                   <span className="font-medium text-neutral-800">
@@ -1229,7 +1229,7 @@ export default function InternWorkbench({
                 <button
                   type="button"
                   onClick={() => setDrawerTabReq({ tab: "memory", ts: Date.now() })}
-                  className="rounded-md border border-neutral-300 bg-white px-2.5 py-1 text-[11px] font-medium text-neutral-800 hover:bg-neutral-50"
+                  className="rounded-md border border-neutral-300 bg-white px-2.5 py-1 text-xs font-medium text-neutral-800 hover:bg-neutral-50"
                 >
                   查看为什么弃用旧写法
                 </button>
@@ -1263,7 +1263,7 @@ export default function InternWorkbench({
                             <span className="truncate">{pf.path}</span>
                           </span>
                           <span
-                            className={`shrink-0 rounded px-1 py-0.5 text-[10px] ${
+                            className={`shrink-0 rounded px-1 py-0.5 text-xs ${
                               pf.editable
                                 ? isSel
                                   ? "bg-emerald-500/20 text-emerald-300"
@@ -1290,7 +1290,7 @@ export default function InternWorkbench({
                       <button
                         type="button"
                         onClick={() => setActiveFilePath(editableFile.path)}
-                        className="rounded bg-slate-700 px-2 py-0.5 text-[11px] font-semibold text-white hover:bg-slate-600"
+                        className="rounded bg-slate-700 px-2 py-0.5 text-xs font-semibold text-white hover:bg-slate-600"
                       >
                         回到 {editableFile.path}
                       </button>
@@ -1416,7 +1416,7 @@ export default function InternWorkbench({
                     </span>
                   )}
                   <div className="text-right">
-                    <div className="text-[11px] text-neutral-500">当前综合得分</div>
+                    <div className="text-xs text-neutral-500">当前综合得分</div>
                     <div className="font-mono text-2xl font-semibold tabular-nums text-neutral-900">
                       {session.latest_score ?? "--"} 分
                     </div>
@@ -1678,7 +1678,7 @@ export default function InternWorkbench({
                         {sc !== null ? `${sc} 分` : "待完成"}
                       </span>
                     </div>
-                    <div className="mt-1 flex items-center justify-between text-[11px] text-neutral-500">
+                    <div className="mt-1 flex items-center justify-between text-xs text-neutral-500">
                       <span className="tabular-nums">加权贡献：{contrib} 分</span>
                       <button
                         type="button"

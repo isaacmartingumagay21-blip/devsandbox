@@ -46,7 +46,7 @@ function renderUnifiedDiff(diffText) {
         <span className="font-mono font-medium text-neutral-200">
           candidate.py（Unified Diff 完整对比）
         </span>
-        <div className="flex items-center gap-3 font-mono text-[11px] tabular-nums">
+        <div className="flex items-center gap-3 font-mono text-xs tabular-nums">
           <span className="text-emerald-400">+{added} 新增</span>
           <span className="text-red-400">-{removed} 删除</span>
         </div>
@@ -329,7 +329,7 @@ export default function EnterprisePortal({
   const weightSum = Object.values(weights).reduce((a, b) => a + Number(b || 0), 0);
 
   return (
-    <div className="mx-auto max-w-7xl space-y-5 px-2">
+    <div className="w-full space-y-6">
       {/* Clean Single-Row Sub-Navigation */}
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-neutral-200 pb-3">
         <div className="flex flex-wrap gap-2">
@@ -381,26 +381,26 @@ export default function EnterprisePortal({
 
       {/* ==================== TAB 1: PUBLISH TASK ==================== */}
       {subTab === "publish" && (
-        <div className="mx-auto max-w-3xl space-y-4">
-          <div className="rounded-xl border border-slate-200 bg-white p-6">
-            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-4">
+        <div className="mx-auto max-w-6xl space-y-4">
+          <div className="rounded-xl border border-neutral-200 bg-white p-6">
+            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-neutral-200 pb-4">
               <div>
-                <h2 className="text-base font-bold text-slate-900">发布实训 / 考核任务</h2>
-                <p className="mt-0.5 text-xs text-slate-500">
+                <h2 className="text-base font-semibold text-neutral-900">发布实训 / 考核任务</h2>
+                <p className="mt-1 text-xs text-neutral-600">
                   选择课题、分配阶段评分权重与红线项，系统自动生成口令供实习生领取
                 </p>
               </div>
               <div className="flex flex-wrap items-center gap-1.5">
-                <span className="text-xs text-slate-400">快速套用模板：</span>
+                <span className="text-xs text-neutral-600">快速套用模板：</span>
                 {baselines.map((b) => (
                   <button
                     key={b.id}
                     type="button"
                     onClick={() => applyBaseline(b)}
-                    className={`rounded-lg border px-2.5 py-1 text-xs font-medium transition ${
+                    className={`rounded-lg border px-2.5 py-1 text-xs font-medium transition-colors ${
                       selectedBaselineId === b.id
-                        ? "border-slate-900 bg-slate-900 text-white"
-                        : "border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100"
+                        ? "border-neutral-900 bg-neutral-900 text-white"
+                        : "border-neutral-200 bg-neutral-50 text-neutral-700 hover:bg-neutral-100"
                     }`}
                   >
                     {b.name}
@@ -409,182 +409,186 @@ export default function EnterprisePortal({
               </div>
             </div>
 
-            <div className="mt-4 space-y-4">
-              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+            <div className="mt-5 grid grid-cols-1 gap-6 lg:grid-cols-12">
+              {/* Left Column: Task Definition & Budget */}
+              <div className="space-y-4 lg:col-span-6">
+                <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                  <div>
+                    <label className="text-xs font-semibold text-neutral-800">选择课题</label>
+                    <select
+                      value={selectedLabId}
+                      onChange={(e) => setSelectedLabId(e.target.value)}
+                      className="mt-1 w-full rounded-lg border border-neutral-300 px-3 py-2 text-xs font-medium text-neutral-900"
+                    >
+                      {labs.map((l) => (
+                        <option key={l.id} value={l.id}>
+                          [{l.state_label}] {l.title}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div>
+                    <label className="text-xs font-semibold text-neutral-800">任务模式</label>
+                    <select
+                      value={mode}
+                      onChange={(e) => setMode(e.target.value)}
+                      className="mt-1 w-full rounded-lg border border-neutral-300 px-3 py-2 text-xs font-medium text-neutral-900"
+                    >
+                      <option value="training">训练模式（允许渐进提示与参考对比）</option>
+                      <option value="exam">正式考核（闭卷锁提示 + 粘贴监测）</option>
+                    </select>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+                  <div>
+                    <label className="text-xs font-semibold text-neutral-800">
+                      任务名称（可选）
+                    </label>
+                    <input
+                      type="text"
+                      value={customTitle}
+                      onChange={(e) => setCustomTitle(e.target.value)}
+                      placeholder="留空按课题与模式命名"
+                      className="mt-1 w-full rounded-lg border border-neutral-300 px-3 py-2 text-xs text-neutral-900"
+                    />
+                  </div>
+                  <div>
+                    <label className="text-xs font-semibold text-neutral-800">交付及格线</label>
+                    <input
+                      type="number"
+                      min="40"
+                      max="99"
+                      value={passScore}
+                      onChange={(e) => setPassScore(e.target.value)}
+                      className="mt-1 w-full rounded-lg border border-neutral-300 px-3 py-2 text-xs text-neutral-900"
+                    />
+                  </div>
+                  <div>
+                    <label className="text-xs font-semibold text-neutral-800">
+                      单人推理预算上限 (¥)
+                    </label>
+                    <input
+                      type="number"
+                      step="0.1"
+                      min="0.1"
+                      max="20"
+                      value={budgetCny}
+                      onChange={(e) => setBudgetCny(e.target.value)}
+                      className="mt-1 w-full rounded-lg border border-neutral-300 px-3 py-2 text-xs text-neutral-900"
+                    />
+                  </div>
+                </div>
+
                 <div>
-                  <label className="text-xs font-semibold text-slate-700">选择课题</label>
-                  <select
-                    value={selectedLabId}
-                    onChange={(e) => setSelectedLabId(e.target.value)}
-                    className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-xs font-medium text-slate-900"
-                  >
-                    {labs.map((l) => (
-                      <option key={l.id} value={l.id}>
-                        [{l.state_label}] {l.title}
-                      </option>
+                  <label className="text-xs font-semibold text-neutral-800">
+                    补充业务背景（可选）
+                  </label>
+                  <textarea
+                    rows={4}
+                    value={customBrief}
+                    onChange={(e) => setCustomBrief(e.target.value)}
+                    placeholder="例如：本工单对应双十二大促核心券包接口，严禁超卖与明文打印客户号码..."
+                    className="mt-1 w-full rounded-lg border border-neutral-300 p-2.5 text-xs leading-relaxed text-neutral-900"
+                  />
+                </div>
+              </div>
+
+              {/* Right Column: Weights & Redlines */}
+              <div className="space-y-4 lg:col-span-6">
+                <div className="rounded-lg border border-neutral-200 bg-neutral-50 p-4">
+                  <div className="mb-2.5 flex items-center justify-between text-xs">
+                    <span className="font-semibold text-neutral-800">
+                      阶段评分权重（合计须等于 100%）
+                    </span>
+                    <span
+                      className={`font-mono font-semibold tabular-nums ${
+                        Math.abs(weightSum - 100) <= 0.5 ? "text-emerald-700" : "text-red-700"
+                      }`}
+                    >
+                      当前合计：{weightSum}%
+                    </span>
+                  </div>
+                  <div className="space-y-2.5">
+                    {Object.entries(weights).map(([stage, val]) => (
+                      <div key={stage} className="flex items-center gap-3 text-xs">
+                        <span className="w-44 truncate font-medium text-neutral-800">{stage}</span>
+                        <input
+                          type="range"
+                          min="0"
+                          max="80"
+                          value={val}
+                          onChange={(e) => handleWeightChange(stage, e.target.value)}
+                          className="flex-1 accent-neutral-900"
+                        />
+                        <span className="w-10 text-right font-mono font-semibold tabular-nums text-neutral-900">
+                          {val}%
+                        </span>
+                      </div>
                     ))}
-                  </select>
+                  </div>
                 </div>
 
                 <div>
-                  <label className="text-xs font-semibold text-slate-700">任务模式</label>
-                  <select
-                    value={mode}
-                    onChange={(e) => setMode(e.target.value)}
-                    className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-xs font-medium text-slate-900"
-                  >
-                    <option value="training">训练模式（允许渐进提示与参考对比）</option>
-                    <option value="exam">正式考核（闭卷锁提示 + 粘贴监测）</option>
-                  </select>
+                  <div className="mb-2 flex items-center justify-between text-xs">
+                    <span className="font-semibold text-neutral-800">
+                      交付红线一票否决项（命中即阻断交付）
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setSubTab("norms")}
+                      className="text-neutral-600 underline hover:text-neutral-900"
+                    >
+                      前往“工程记忆演进流”新增红线
+                    </button>
+                  </div>
+                  <div className="flex flex-wrap gap-2">
+                    {norms
+                      .filter((n) => n.is_redline && n.status !== "superseded" && n.access_role !== "enterprise_only")
+                      .map((n) => {
+                        const checked = redlines.includes(n.code);
+                        return (
+                          <label
+                            key={n.code}
+                            className={`inline-flex cursor-pointer items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs ${
+                              checked
+                                ? "border-red-300 bg-red-50 font-semibold text-red-900"
+                                : "border-neutral-200 bg-white text-neutral-700"
+                            }`}
+                          >
+                            <input
+                              type="checkbox"
+                              checked={checked}
+                              onChange={() =>
+                                setRedlines((prev) =>
+                                  prev.includes(n.code)
+                                    ? prev.filter((c) => c !== n.code)
+                                    : [...prev, n.code]
+                                )
+                              }
+                            />
+                            <span>
+                              [<span className="font-mono">{n.code}</span>] {n.title}
+                            </span>
+                          </label>
+                        );
+                      })}
+                  </div>
                 </div>
               </div>
+            </div>
 
-              <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
-                <div>
-                  <label className="text-xs font-semibold text-slate-700">
-                    任务名称（可选）
-                  </label>
-                  <input
-                    type="text"
-                    value={customTitle}
-                    onChange={(e) => setCustomTitle(e.target.value)}
-                    placeholder="留空按课题与模式命名"
-                    className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-xs"
-                  />
-                </div>
-                <div>
-                  <label className="text-xs font-semibold text-slate-700">交付及格线</label>
-                  <input
-                    type="number"
-                    min="40"
-                    max="99"
-                    value={passScore}
-                    onChange={(e) => setPassScore(e.target.value)}
-                    className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-xs"
-                  />
-                </div>
-                <div>
-                  <label className="text-xs font-semibold text-slate-700">
-                    单人推理预算上限 (¥)
-                  </label>
-                  <input
-                    type="number"
-                    step="0.1"
-                    min="0.1"
-                    max="20"
-                    value={budgetCny}
-                    onChange={(e) => setBudgetCny(e.target.value)}
-                    className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-xs"
-                  />
-                </div>
-              </div>
-
-              {/* Stage Weights */}
-              <div className="rounded-lg border border-slate-200 bg-slate-50/70 p-3.5">
-                <div className="mb-2 flex items-center justify-between text-xs">
-                  <span className="font-semibold text-slate-800">
-                    阶段评分权重（合计须等于 100%）
-                  </span>
-                  <span
-                    className={`font-mono font-bold ${
-                      Math.abs(weightSum - 100) <= 0.5 ? "text-emerald-700" : "text-rose-600"
-                    }`}
-                  >
-                    当前合计：{weightSum}%
-                  </span>
-                </div>
-                <div className="space-y-2">
-                  {Object.entries(weights).map(([stage, val]) => (
-                    <div key={stage} className="flex items-center gap-3 text-xs">
-                      <span className="w-44 truncate font-medium text-slate-700">{stage}</span>
-                      <input
-                        type="range"
-                        min="0"
-                        max="80"
-                        value={val}
-                        onChange={(e) => handleWeightChange(stage, e.target.value)}
-                        className="flex-1 accent-slate-900"
-                      />
-                      <span className="w-10 text-right font-mono font-bold text-slate-900">
-                        {val}%
-                      </span>
-                    </div>
-                  ))}
-                </div>
-              </div>
-
-              {/* Redline Checkboxes */}
-              <div>
-                <div className="mb-1.5 flex items-center justify-between text-xs">
-                  <span className="font-semibold text-slate-800">
-                    交付红线一票否决项（命中即阻断交付）
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => setSubTab("norms")}
-                    className="text-slate-500 underline hover:text-slate-900"
-                  >
-                    前往“规范管理”新增自定义红线
-                  </button>
-                </div>
-                <div className="flex flex-wrap gap-2">
-                  {norms
-                    .filter((n) => n.is_redline && n.status !== "superseded" && n.access_role !== "enterprise_only")
-                    .map((n) => {
-                      const checked = redlines.includes(n.code);
-                      return (
-                        <label
-                          key={n.code}
-                          className={`inline-flex cursor-pointer items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs ${
-                            checked
-                              ? "border-rose-300 bg-rose-50 font-semibold text-rose-900"
-                              : "border-slate-200 bg-white text-slate-600"
-                          }`}
-                        >
-                          <input
-                            type="checkbox"
-                            checked={checked}
-                            onChange={() =>
-                              setRedlines((prev) =>
-                                prev.includes(n.code)
-                                  ? prev.filter((c) => c !== n.code)
-                                  : [...prev, n.code]
-                              )
-                            }
-                          />
-                          <span>
-                            [{n.code}] {n.title}
-                          </span>
-                        </label>
-                      );
-                    })}
-                </div>
-              </div>
-
-              <div>
-                <label className="text-xs font-semibold text-slate-700">
-                  补充业务背景（可选）
-                </label>
-                <textarea
-                  rows={2}
-                  value={customBrief}
-                  onChange={(e) => setCustomBrief(e.target.value)}
-                  placeholder="例如：本工单对应双十二大促核心券包接口，严禁超卖与明文打印客户号码..."
-                  className="mt-1 w-full rounded-lg border border-slate-300 p-2.5 text-xs"
-                />
-              </div>
-
-              <div className="flex items-center justify-end gap-3 border-t border-slate-100 pt-3">
-                <button
-                  type="button"
-                  onClick={handlePublishTask}
-                  disabled={creating}
-                  className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 px-5 py-2.5 text-xs font-bold text-white hover:bg-slate-800 disabled:opacity-60"
-                >
-                  <PlusCircle className="h-4 w-4" />
-                  {creating ? "创建中..." : "发布任务并生成口令"}
-                </button>
-              </div>
+            <div className="mt-5 flex items-center justify-end gap-3 border-t border-neutral-200 pt-4">
+              <button
+                type="button"
+                onClick={handlePublishTask}
+                disabled={creating}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-neutral-900 px-5 py-2.5 text-xs font-semibold text-white transition-colors hover:bg-neutral-800 disabled:opacity-60"
+              >
+                <PlusCircle className="h-4 w-4" strokeWidth={1.6} />
+                {creating ? "创建中..." : "发布任务并生成口令"}
+              </button>
             </div>
           </div>
 
@@ -639,7 +643,7 @@ export default function EnterprisePortal({
                       <div className="mt-1 truncate text-neutral-600">{rep.task_title}</div>
                       <div className="mt-2 flex flex-wrap items-center gap-1.5">
                         <span
-                          className={`rounded-md px-2 py-0.5 text-[11px] font-medium ${
+                          className={`rounded-md px-2 py-0.5 text-xs font-medium ${
                             rep.delivery_ready
                               ? "bg-emerald-50 text-emerald-700"
                               : "bg-red-50 text-red-700"
@@ -647,7 +651,7 @@ export default function EnterprisePortal({
                         >
                           {rep.delivery_ready ? "可交付" : "未达标/阻断"}
                         </span>
-                        <span className="rounded-md bg-neutral-100 px-2 py-0.5 text-[11px] text-neutral-600">
+                        <span className="rounded-md bg-neutral-100 px-2 py-0.5 text-xs text-neutral-600">
                           {rep.supervisor_decision === "approved"
                             ? "已准予交付"
                             : rep.supervisor_decision === "rejected"
@@ -822,7 +826,7 @@ export default function EnterprisePortal({
                                   className="rounded-lg border border-neutral-200 bg-white p-2.5 space-y-1"
                                 >
                                   <div className="flex flex-wrap items-center gap-1.5 font-medium text-neutral-900">
-                                    <span className="rounded border border-neutral-200 bg-neutral-50 px-1.5 py-0.5 font-mono text-[11px]">
+                                    <span className="rounded border border-neutral-200 bg-neutral-50 px-1.5 py-0.5 font-mono text-xs">
                                       L{String(d.line || 1).padStart(3, "0")}
                                     </span>
                                     <span className="font-mono text-red-700">[{d.rule_code}]</span>
@@ -869,7 +873,7 @@ export default function EnterprisePortal({
                         <FileCode className="h-4 w-4 text-neutral-600" strokeWidth={1.6} />
                         实习生提交代码完整变更对照（相对初始基线）
                       </span>
-                      <span className="text-[11px] text-neutral-500">支持全幅查看与横向滚动</span>
+                      <span className="text-xs text-neutral-500">支持全幅查看与横向滚动</span>
                     </div>
                     {renderUnifiedDiff(reportDetail.code_diff)}
                   </div>
@@ -955,7 +959,7 @@ export default function EnterprisePortal({
                                   {ag.agent_name}
                                 </span>
                                 {ag.model && (
-                                  <span className="rounded border border-neutral-200 bg-neutral-50 px-2 py-0.5 font-mono text-[11px] text-neutral-600">
+                                  <span className="rounded border border-neutral-200 bg-neutral-50 px-2 py-0.5 font-mono text-xs text-neutral-600">
                                     {ag.model}
                                   </span>
                                 )}
@@ -970,7 +974,7 @@ export default function EnterprisePortal({
                                 {ag.tools_called.map((tc, tIdx) => (
                                   <div
                                     key={tIdx}
-                                    className="max-w-full rounded-md border border-neutral-200 bg-neutral-50 px-2.5 py-1 text-[11px] leading-relaxed"
+                                    className="max-w-full rounded-md border border-neutral-200 bg-neutral-50 px-2.5 py-1 text-xs leading-relaxed"
                                   >
                                     <span className="text-neutral-500">调用工具 </span>
                                     <code className="break-all font-mono font-semibold text-neutral-900">
@@ -1043,71 +1047,76 @@ export default function EnterprisePortal({
 
       {/* ==================== TAB 3: UNIFIED THREE-LAYER MEMORY PIPELINE ==================== */}
       {subTab === "norms" && (
-        <div className="mx-auto max-w-5xl space-y-5">
+        <div className="mx-auto max-w-[1500px] space-y-6">
           {/* Row 1: 3-Stage Pipeline Funnel (0 Extra LLM API Calls) */}
-          <div className="rounded-xl border border-neutral-200 bg-white p-4 space-y-3">
+          <div className="rounded-xl border border-neutral-200 bg-white p-5 space-y-3.5">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
-                <h3 className="text-sm font-semibold text-neutral-900">
+                <h3 className="text-[15px] font-semibold text-neutral-900">
                   工程记忆转化流水线（本地 AST + Diff + 沙箱实测 · 0 额外 API 开销）
                 </h3>
-                <p className="mt-0.5 text-xs text-neutral-500">
+                <p className="mt-1 text-xs leading-relaxed text-neutral-600">
                   并非三张独立表：每次沙箱实训与主管终审自动写入情景事件，提炼为“为什么舍弃旧代码”决策演进并固化为排障 SOP，后端按身份严格执行权限过滤。
                 </p>
               </div>
-              <span className="rounded-md border border-neutral-200 bg-neutral-50 px-2.5 py-1 font-mono text-[11px] text-neutral-700">
-                额外 API 调用：{memoryOverview.pipeline_funnel?.external_api_calls ?? 0} 次
+              <span className="rounded-md border border-neutral-200 bg-neutral-50 px-3 py-1 text-xs text-neutral-700 tabular-nums">
+                额外 API 调用：
+                <span className="font-mono font-semibold text-neutral-900">
+                  {memoryOverview.pipeline_funnel?.external_api_calls ?? 0}
+                </span>{" "}
+                次
               </span>
             </div>
 
-            <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
-              <div className="rounded-lg border border-neutral-200 bg-neutral-50 p-3">
-                <div className="text-[11px] text-neutral-500">① 情景记忆 · 原始事件</div>
-                <div className="mt-1 font-mono text-lg font-semibold tabular-nums text-neutral-900">
+            <div className="grid grid-cols-2 gap-3.5 md:grid-cols-4">
+              <div className="rounded-lg border border-neutral-200 bg-neutral-50 p-3.5">
+                <div className="text-xs font-medium text-neutral-600">① 情景记忆 · 原始事件</div>
+                <div className="mt-1 font-mono text-xl font-semibold tabular-nums text-neutral-900">
                   {memoryOverview.pipeline_funnel?.episodes_count ??
                     memoryOverview.recent_episodes?.length ??
                     0}
                 </div>
-                <div className="mt-0.5 text-[10px] text-neutral-500">沙箱修复 / 主管终审 / 规范变更</div>
+                <div className="mt-0.5 text-xs text-neutral-600">沙箱修复 / 主管终审 / 规范变更</div>
               </div>
-              <div className="rounded-lg border border-neutral-200 bg-neutral-50 p-3">
-                <div className="text-[11px] text-neutral-500">② 语义记忆 · 弃用决策演进</div>
-                <div className="mt-1 font-mono text-lg font-semibold tabular-nums text-neutral-900">
+              <div className="rounded-lg border border-neutral-200 bg-neutral-50 p-3.5">
+                <div className="text-xs font-medium text-neutral-600">② 语义记忆 · 弃用决策演进</div>
+                <div className="mt-1 font-mono text-xl font-semibold tabular-nums text-neutral-900">
                   {memoryOverview.pipeline_funnel?.decisions_count ??
                     memoryOverview.decision_evolutions?.length ??
                     0}
                 </div>
-                <div className="mt-0.5 text-[10px] text-neutral-500">旧写法弃用原因 + 替代代码</div>
+                <div className="mt-0.5 text-xs text-neutral-600">旧写法弃用原因 + 替代代码</div>
               </div>
-              <div className="rounded-lg border border-neutral-200 bg-neutral-50 p-3">
-                <div className="text-[11px] text-neutral-500">③ 程序记忆 · 固化 SOP</div>
-                <div className="mt-1 font-mono text-lg font-semibold tabular-nums text-neutral-900">
+              <div className="rounded-lg border border-neutral-200 bg-neutral-50 p-3.5">
+                <div className="text-xs font-medium text-neutral-600">③ 程序记忆 · 固化 SOP</div>
+                <div className="mt-1 font-mono text-xl font-semibold tabular-nums text-neutral-900">
                   {memoryOverview.pipeline_funnel?.sops_count ??
                     memoryOverview.procedural_sops?.length ??
                     0}
                 </div>
-                <div className="mt-0.5 text-[10px] text-neutral-500">沉淀自已验证闭环与终审经验</div>
+                <div className="mt-0.5 text-xs text-neutral-600">沉淀自已验证闭环与终审经验</div>
               </div>
-              <div className="rounded-lg border border-neutral-200 bg-neutral-50 p-3">
-                <div className="text-[11px] text-neutral-500">④ 主动工作记忆带教</div>
-                <div className="mt-1 font-mono text-lg font-semibold tabular-nums text-emerald-700">
-                  {memoryOverview.pipeline_funnel?.helped_interns_total ?? 0} 人次
+              <div className="rounded-lg border border-neutral-200 bg-neutral-50 p-3.5">
+                <div className="text-xs font-medium text-neutral-600">④ 主动工作记忆带教</div>
+                <div className="mt-1 font-mono text-xl font-semibold tabular-nums text-emerald-700">
+                  {memoryOverview.pipeline_funnel?.helped_interns_total ?? 0}{" "}
+                  <span className="font-sans text-xs font-medium">人次</span>
                 </div>
-                <div className="mt-0.5 text-[10px] text-neutral-500">实习生写出旧写法时自动唤醒</div>
+                <div className="mt-0.5 text-xs text-neutral-600">实习生写出旧写法时自动唤醒</div>
               </div>
             </div>
           </div>
 
           {/* Row 2: Unified Decision Evolution Timeline */}
           <div className="space-y-3">
-            <div className="flex items-center justify-between">
-              <h3 className="text-sm font-semibold text-neutral-900">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h3 className="text-[15px] font-semibold text-neutral-900">
                 团队方案弃用演进与衍生 SOP 时间线（改前旧写法 → 为什么舍弃 → 改用新代码）
               </h3>
-              <span className="text-xs text-neutral-500">同一经验的三层演化视图</span>
+              <span className="text-xs text-neutral-600">同一经验的三层演化视图</span>
             </div>
 
-            <div className="space-y-3">
+            <div className="space-y-3.5">
               {(memoryOverview.decision_evolutions || []).map((d) => (
                 <div
                   key={d.id}
@@ -1115,61 +1124,64 @@ export default function EnterprisePortal({
                 >
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div className="flex flex-wrap items-center gap-2">
-                      <span className="rounded bg-neutral-900 px-2 py-0.5 font-mono text-[11px] text-white">
+                      <span className="rounded bg-neutral-900 px-2.5 py-0.5 font-mono text-xs font-medium text-white">
                         {d.norm_citation}
                       </span>
                       {d.superseded_norm && (
-                        <span className="rounded border border-neutral-200 bg-neutral-50 px-2 py-0.5 font-mono text-[11px] text-neutral-600">
-                          替代 {d.superseded_norm}
+                        <span className="rounded border border-neutral-200 bg-neutral-50 px-2.5 py-0.5 text-xs text-neutral-700">
+                          替代 <span className="font-mono font-medium">{d.superseded_norm}</span>
                         </span>
                       )}
-                      <span className="rounded border border-amber-200 bg-amber-50 px-2 py-0.5 font-mono text-[11px] text-amber-900">
-                        依据 {d.incident_ref}
+                      <span className="rounded border border-amber-200 bg-amber-50 px-2.5 py-0.5 text-xs text-amber-900">
+                        依据 <span className="font-mono font-medium">{d.incident_ref}</span>
                       </span>
-                      <h4 className="text-sm font-semibold text-neutral-900">{d.title}</h4>
+                      <h4 className="text-[15px] font-semibold text-neutral-900">{d.title}</h4>
                     </div>
-                    <div className="flex items-center gap-2 font-mono text-[11px] text-neutral-500">
+                    <div className="flex items-center gap-2 text-xs tabular-nums text-neutral-600">
                       <span>关联事件 {d.source_episode_count} 次</span>
                       <span>·</span>
-                      <span className="text-emerald-700">已帮 {d.helped_intern_count} 人次避坑</span>
+                      <span className="font-medium text-emerald-700">
+                        已帮 {d.helped_intern_count} 人次避坑
+                      </span>
                     </div>
                   </div>
 
-                  <div className="rounded-lg border border-neutral-200 bg-neutral-50 px-3 py-2 text-xs text-neutral-700 leading-relaxed">
+                  <div className="rounded-lg border border-neutral-200 bg-neutral-50 px-3.5 py-2.5 text-[13px] leading-relaxed text-neutral-800">
                     <strong className="text-neutral-900">为什么被舍弃：</strong>
                     {d.why_abandoned}
-                    <div className="mt-1 font-mono text-[11px] text-neutral-500">
-                      跨模态依赖链路：{d.relation_chain}
+                    <div className="mt-1.5 text-xs text-neutral-600">
+                      跨模态依赖链路：
+                      <span className="font-mono text-neutral-700">{d.relation_chain}</span>
                     </div>
                   </div>
 
-                  <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
-                    <div className="space-y-1">
-                      <div className="text-[11px] font-medium text-red-700">
+                  <div className="grid grid-cols-1 gap-3.5 md:grid-cols-2">
+                    <div className="space-y-1.5">
+                      <div className="text-xs font-medium text-red-700">
                         已舍弃旧写法（触发即在工作区预警）
                       </div>
-                      <pre className="overflow-x-auto rounded-lg border border-red-200 bg-red-50/40 p-2.5 font-mono text-[11px] leading-relaxed text-neutral-800">
+                      <pre className="overflow-x-auto rounded-lg border border-red-200 bg-red-50/40 p-3 font-mono text-xs leading-relaxed text-neutral-800">
                         {d.deprecated_code}
                       </pre>
                     </div>
-                    <div className="space-y-1">
-                      <div className="text-[11px] font-medium text-emerald-700">
+                    <div className="space-y-1.5">
+                      <div className="text-xs font-medium text-emerald-700">
                         现行替代代码（经沙箱压测验证）
                       </div>
-                      <pre className="overflow-x-auto rounded-lg border border-emerald-200 bg-emerald-50/40 p-2.5 font-mono text-[11px] leading-relaxed text-neutral-900">
+                      <pre className="overflow-x-auto rounded-lg border border-emerald-200 bg-emerald-50/40 p-3 font-mono text-xs leading-relaxed text-neutral-900">
                         {d.replacement_code}
                       </pre>
                     </div>
                   </div>
 
                   {(d.sop_steps || []).length > 0 && (
-                    <details className="rounded-lg border border-neutral-200 bg-neutral-50 px-3 py-2 text-xs">
+                    <details className="rounded-lg border border-neutral-200 bg-neutral-50 px-3.5 py-2.5 text-xs">
                       <summary className="cursor-pointer font-medium text-neutral-800">
                         衍生程序记忆：{d.sop_title || "团队标准化排障 SOP"}（{d.sop_steps.length} 步）
                       </summary>
-                      <div className="mt-2 space-y-1.5 text-neutral-700">
+                      <div className="mt-2.5 space-y-1.5 text-neutral-800">
                         {d.sop_steps.map((st, sIdx) => (
-                          <div key={sIdx} className="rounded border border-neutral-200 bg-white p-2">
+                          <div key={sIdx} className="rounded border border-neutral-200 bg-white p-2.5 leading-relaxed">
                             {renderInlineCode(st)}
                           </div>
                         ))}
@@ -1182,30 +1194,30 @@ export default function EnterprisePortal({
           </div>
 
           {/* Row 3: Norm Conflict Gateway (Left) + Real-time Episodic Stream (Right) */}
-          <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
-            <div className="space-y-3 rounded-xl border border-neutral-200 bg-white p-5">
-              <h3 className="flex items-center gap-1.5 text-sm font-semibold text-neutral-900">
+          <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
+            <div className="space-y-3.5 rounded-xl border border-neutral-200 bg-white p-5">
+              <h3 className="flex items-center gap-1.5 text-[15px] font-semibold text-neutral-900">
                 <ShieldCheck className="h-4 w-4 text-emerald-600" strokeWidth={1.6} />
                 写入企业规范（自动脱敏 + 冲突检测归并）
               </h3>
-              <p className="text-xs text-neutral-500">
+              <p className="text-xs leading-relaxed text-neutral-600">
                 写入前自动清洗密钥/手机号/内网地址，检测冲突并保留旧版作溯源；后端按角色过滤 <code>enterprise_only</code> 高密规范。
               </p>
 
-              <div className="grid grid-cols-2 gap-2 text-xs">
+              <div className="grid grid-cols-2 gap-2.5 text-xs">
                 <input
                   type="text"
                   value={normCode}
                   onChange={(e) => setNormCode(e.target.value)}
                   placeholder="规范编号如 CUSTOM-01"
-                  className="rounded-lg border border-neutral-300 px-2.5 py-2 font-mono"
+                  className="rounded-lg border border-neutral-300 px-3 py-2 font-mono text-neutral-900"
                 />
                 <input
                   type="text"
                   value={normTitle}
                   onChange={(e) => setNormTitle(e.target.value)}
                   placeholder="规范标题"
-                  className="rounded-lg border border-neutral-300 px-2.5 py-2"
+                  className="rounded-lg border border-neutral-300 px-3 py-2 text-neutral-900"
                 />
               </div>
 
@@ -1213,11 +1225,11 @@ export default function EnterprisePortal({
                 rows={3}
                 value={normContent}
                 onChange={(e) => setNormContent(e.target.value)}
-                className="w-full rounded-lg border border-neutral-300 p-2.5 text-xs"
+                className="w-full rounded-lg border border-neutral-300 p-3 text-xs leading-relaxed text-neutral-900"
               />
 
               <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-                <label className="inline-flex items-center gap-2 font-medium text-neutral-700">
+                <label className="inline-flex items-center gap-2 font-medium text-neutral-800">
                   <input
                     type="checkbox"
                     checked={normRedline}
@@ -1228,18 +1240,18 @@ export default function EnterprisePortal({
                 <select
                   value={normAccessRole}
                   onChange={(e) => setNormAccessRole(e.target.value)}
-                  className="rounded-lg border border-neutral-300 px-2.5 py-1.5 text-xs text-neutral-800"
+                  className="rounded-lg border border-neutral-300 px-3 py-1.5 text-xs text-neutral-900"
                 >
                   <option value="all">全员可见（all）</option>
                   <option value="enterprise_only">仅主管可见（enterprise_only）</option>
                 </select>
               </div>
 
-              <div className="flex gap-2">
+              <div className="flex gap-2.5">
                 <button
                   type="button"
                   onClick={handlePreviewSanitize}
-                  className="flex-1 rounded-lg border border-neutral-300 px-3 py-2 text-xs font-semibold text-neutral-700 hover:bg-neutral-50"
+                  className="flex-1 rounded-lg border border-neutral-300 px-3 py-2 text-xs font-semibold text-neutral-800 hover:bg-neutral-50"
                 >
                   预检脱敏与冲突
                 </button>
@@ -1262,11 +1274,11 @@ export default function EnterprisePortal({
                       ? `同编号修订 -> ${sanitizePreview.next_version}`
                       : `规则冲突废止旧版 -> ${sanitizePreview.next_version}`}
                   </div>
-                  <p className="text-neutral-600">{renderInlineCode(sanitizePreview.reason)}</p>
+                  <p className="text-neutral-700">{renderInlineCode(sanitizePreview.reason)}</p>
                   <div className="font-medium text-emerald-800">
                     脱敏拦截 {sanitizePreview.replacements_count} 处敏感信息：
                   </div>
-                  <p className="font-mono text-[11px] text-neutral-700">
+                  <p className="font-mono text-xs text-neutral-800">
                     {sanitizePreview.sanitized_text}
                   </p>
                 </div>
@@ -1280,27 +1292,27 @@ export default function EnterprisePortal({
                   {(memoryOverview.episodic_norms?.length ? memoryOverview.episodic_norms : norms).map((n) => (
                     <div
                       key={n.id}
-                      className={`rounded-lg border p-2.5 ${
+                      className={`rounded-lg border p-3 ${
                         n.status === "superseded"
-                          ? "border-neutral-200 bg-neutral-100 opacity-75"
+                          ? "border-neutral-200 bg-neutral-100 opacity-80"
                           : "border-neutral-200 bg-white"
                       }`}
                     >
-                      <div className="flex flex-wrap items-center justify-between gap-1">
+                      <div className="flex flex-wrap items-center justify-between gap-1.5">
                         <span className="font-semibold text-neutral-900">
-                          <span className="mr-1 font-mono">[{n.code}@{n.version || "v1.0"}]</span>
+                          <span className="mr-1.5 font-mono">[{n.code}@{n.version || "v1.0"}]</span>
                           {n.title}
                         </span>
-                        <div className="flex items-center gap-1">
+                        <div className="flex items-center gap-1.5">
                           {n.access_role === "enterprise_only" && (
-                            <span className="rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-medium text-amber-900">
+                            <span className="rounded bg-amber-100 px-2 py-0.5 text-xs font-medium text-amber-900">
                               仅主管
                             </span>
                           )}
                           <span
-                            className={`rounded px-1.5 py-0.5 text-[10px] font-medium ${
+                            className={`rounded px-2 py-0.5 text-xs font-medium ${
                               n.status === "superseded"
-                                ? "bg-neutral-200 text-neutral-600"
+                                ? "bg-neutral-200 text-neutral-700"
                                 : n.is_redline
                                 ? "bg-red-100 text-red-700"
                                 : "bg-emerald-50 text-emerald-700"
@@ -1310,7 +1322,7 @@ export default function EnterprisePortal({
                           </span>
                         </div>
                       </div>
-                      <p className="mt-1 text-[11px] text-neutral-600">{renderInlineCode(n.content)}</p>
+                      <p className="mt-1.5 text-xs leading-relaxed text-neutral-700">{renderInlineCode(n.content)}</p>
                     </div>
                   ))}
                 </div>
@@ -1319,12 +1331,12 @@ export default function EnterprisePortal({
 
             <div className="rounded-xl border border-neutral-200 bg-white p-5">
               <div className="mb-3 flex items-center justify-between">
-                <h3 className="text-sm font-semibold text-neutral-900">
+                <h3 className="text-[15px] font-semibold text-neutral-900">
                   实时情景记忆事件流（Episodic Stream）
                 </h3>
-                <span className="text-xs text-neutral-400">自动写入 · 向上归并</span>
+                <span className="text-xs text-neutral-600">自动写入 · 向上归并</span>
               </div>
-              <div className="max-h-[430px] space-y-2.5 overflow-y-auto pr-1 text-xs">
+              <div className="max-h-[460px] space-y-2.5 overflow-y-auto pr-1">
                 {(memoryOverview.recent_episodes || []).map((ep) => {
                   const typeLabel =
                     ep.event_type === "verified_fix"
@@ -1345,25 +1357,31 @@ export default function EnterprisePortal({
                   return (
                     <div
                       key={ep.id}
-                      className="rounded-lg border border-neutral-200 bg-neutral-50 p-3 space-y-1.5"
+                      className="rounded-lg border border-neutral-200 bg-neutral-50 p-3.5 space-y-1.5"
                     >
-                      <div className="flex flex-wrap items-center justify-between gap-1.5">
-                        <div className="flex items-center gap-1.5">
-                          <span className={`rounded px-1.5 py-0.5 text-[10px] font-medium ${badgeCls}`}>
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex items-center gap-2">
+                          <span className={`rounded px-2 py-0.5 text-xs font-medium ${badgeCls}`}>
                             {typeLabel}
                           </span>
-                          <span className="font-medium text-neutral-900">{ep.actor}</span>
+                          <span className="text-xs font-semibold text-neutral-900">{ep.actor}</span>
                         </div>
-                        <span className="font-mono text-[10px] text-neutral-400">
+                        <span className="font-mono text-xs tabular-nums text-neutral-600">
                           {ep.created_at?.replace("T", " ").slice(0, 16)}
                         </span>
                       </div>
-                      <p className="leading-relaxed text-neutral-700">
+                      <p className="text-[13px] leading-relaxed text-neutral-800">
                         {renderInlineCode(ep.why_abandoned)}
                       </p>
-                      <div className="flex flex-wrap items-center justify-between gap-2 font-mono text-[10px] text-neutral-500">
-                        <span>依据：{ep.incident_ref || ep.rule_code}</span>
-                        {ep.consolidated_to && <span>归并至：{ep.consolidated_to}</span>}
+                      <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-neutral-600">
+                        <span>
+                          依据：<span className="font-mono text-neutral-800">{ep.incident_ref || ep.rule_code}</span>
+                        </span>
+                        {ep.consolidated_to && (
+                          <span>
+                            归并至：<span className="font-mono text-neutral-800">{ep.consolidated_to}</span>
+                          </span>
+                        )}
                       </div>
                     </div>
                   );

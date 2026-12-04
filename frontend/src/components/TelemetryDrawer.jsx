@@ -61,7 +61,7 @@ export default function TelemetryDrawer({ session, externalTabRequest }) {
           </span>
           {recalledDecisions.length > 0 ? (
             <span
-              className="rounded bg-amber-100 px-1 py-0.5 font-mono text-[10px] font-semibold text-amber-900"
+              className="rounded bg-amber-100 px-1 py-0.5 font-mono text-xs font-semibold text-amber-900"
               title="当前代码触发团队历史弃用经验提醒"
             >
               {recalledDecisions.length}
@@ -84,7 +84,7 @@ export default function TelemetryDrawer({ session, externalTabRequest }) {
 
       {/* Slide-Over Panel */}
       <aside
-        className={`fixed inset-y-0 right-0 z-50 flex w-80 flex-col border-l border-neutral-200 bg-white shadow-[0_8px_24px_rgba(0,0,0,0.08)] transition-transform duration-200 sm:w-96 ${
+        className={`fixed inset-y-0 right-0 z-50 flex w-80 flex-col border-l border-neutral-200 bg-white shadow-[0_8px_24px_rgba(0,0,0,0.08)] transition-transform duration-200 sm:w-[440px] ${
           open ? "translate-x-0" : "translate-x-full"
         }`}
       >
@@ -110,7 +110,7 @@ export default function TelemetryDrawer({ session, externalTabRequest }) {
             <button
               type="button"
               onClick={() => setDrawerTab("telemetry")}
-              className={`rounded-md px-2 py-1 text-[11px] font-medium transition-colors ${
+              className={`rounded-md px-2 py-1 text-xs font-medium transition-colors ${
                 drawerTab === "telemetry"
                   ? "bg-white text-neutral-900 shadow-sm"
                   : "text-neutral-600 hover:text-neutral-900"
@@ -121,7 +121,7 @@ export default function TelemetryDrawer({ session, externalTabRequest }) {
             <button
               type="button"
               onClick={() => setDrawerTab("memory")}
-              className={`rounded-md px-2 py-1 text-[11px] font-medium transition-colors ${
+              className={`rounded-md px-2 py-1 text-xs font-medium transition-colors ${
                 drawerTab === "memory"
                   ? "bg-white text-neutral-900 shadow-sm"
                   : "text-neutral-600 hover:text-neutral-900"
@@ -212,7 +212,7 @@ export default function TelemetryDrawer({ session, externalTabRequest }) {
 
             <div className="space-y-2.5 rounded-xl border border-neutral-200 bg-neutral-50 p-3">
               <div>
-                <div className="mb-1 flex justify-between text-[11px] text-neutral-500">
+                <div className="mb-1 flex justify-between text-xs text-neutral-500">
                   <span>费用上限占用</span>
                   <span className="font-mono font-medium tabular-nums text-neutral-700">
                     {budgetPct}%
@@ -230,32 +230,32 @@ export default function TelemetryDrawer({ session, externalTabRequest }) {
 
               <div className="grid grid-cols-2 gap-2">
                 <div className="rounded-lg border border-neutral-200 bg-white p-2.5">
-                  <div className="text-[11px] text-neutral-500">0 词元门禁省下</div>
+                  <div className="text-xs text-neutral-500">0 词元门禁省下</div>
                   <div className="mt-0.5 font-mono text-sm font-semibold tabular-nums text-neutral-900">
                     {telemetry.saved_gate_tokens || 0} Tok
                   </div>
                 </div>
                 <div className="rounded-lg border border-neutral-200 bg-white p-2.5">
-                  <div className="text-[11px] text-neutral-500">累计前缀缓存命中</div>
+                  <div className="text-xs text-neutral-500">累计前缀缓存命中</div>
                   <div className="mt-0.5 font-mono text-sm font-semibold tabular-nums text-neutral-900">
                     {cachePct}%
                   </div>
                 </div>
                 <div className="rounded-lg border border-neutral-200 bg-white p-2.5">
-                  <div className="text-[11px] text-neutral-500">本轮缓存命中</div>
+                  <div className="text-xs text-neutral-500">本轮缓存命中</div>
                   <div className="mt-0.5 font-mono text-sm font-semibold tabular-nums text-neutral-900">
                     {telemetry.latest_call?.cache_hit_tokens ?? 0} Tok
                   </div>
                 </div>
                 <div className="rounded-lg border border-neutral-200 bg-white p-2.5">
-                  <div className="text-[11px] text-neutral-500">会话总消耗</div>
+                  <div className="text-xs text-neutral-500">会话总消耗</div>
                   <div className="mt-0.5 font-mono text-sm font-semibold tabular-nums text-neutral-900">
                     {telemetry.total_tokens || 0}
                   </div>
                 </div>
               </div>
 
-              <div className="rounded-lg border border-neutral-200 bg-white px-2.5 py-2 text-[11px] text-neutral-600">
+              <div className="rounded-lg border border-neutral-200 bg-white px-2.5 py-2 text-xs text-neutral-600">
                 最近调用：<span className="font-medium text-neutral-900">{telemetry.latest_call?.agent_name || "待运行"}</span>
                 <div className="mt-0.5 font-mono text-neutral-400">
                   模型：{telemetry.latest_call?.model || "local-ready"}
@@ -269,12 +269,12 @@ export default function TelemetryDrawer({ session, externalTabRequest }) {
             <section className="space-y-2">
               <div className="flex items-center justify-between font-semibold text-neutral-900">
                 <span>并行取证与仲裁记录</span>
-                <span className="font-mono text-[11px] text-neutral-500 tabular-nums">
+                <span className="font-mono text-xs text-neutral-500 tabular-nums">
                   {review.agent_trace.length} 个执行单元
                 </span>
               </div>
               {review.arbitration_summary && (
-                <div className="rounded-lg border border-neutral-200 bg-neutral-50 p-2.5 text-[11px] leading-relaxed text-neutral-700">
+                <div className="rounded-lg border border-neutral-200 bg-neutral-50 p-2.5 text-xs leading-relaxed text-neutral-700">
                   {renderInlineCode(review.arbitration_summary)}
                 </div>
               )}
@@ -283,7 +283,7 @@ export default function TelemetryDrawer({ session, externalTabRequest }) {
                   <div key={idx} className="rounded-xl border border-neutral-200 bg-white p-2.5">
                     <div className="flex items-center justify-between gap-2">
                       <span className="font-medium text-neutral-900">{ag.agent_name}</span>
-                      <span className="font-mono text-[11px] tabular-nums text-neutral-500">
+                      <span className="font-mono text-xs tabular-nums text-neutral-500">
                         {ag.latency_ms}ms
                       </span>
                     </div>
@@ -291,13 +291,13 @@ export default function TelemetryDrawer({ session, externalTabRequest }) {
                       {(ag.tools_called || []).map((tc, tIdx) => (
                         <span
                           key={tIdx}
-                          className="rounded border border-neutral-200 bg-neutral-50 px-1.5 py-0.5 font-mono text-[10px] text-neutral-700"
+                          className="rounded border border-neutral-200 bg-neutral-50 px-1.5 py-0.5 font-mono text-xs text-neutral-700"
                         >
                           {tc.tool}
                         </span>
                       ))}
                     </div>
-                    <p className="mt-1 text-[11px] leading-relaxed text-neutral-600">
+                    <p className="mt-1 text-xs leading-relaxed text-neutral-600">
                       {renderInlineCode(ag.conclusion)}
                     </p>
                   </div>
@@ -317,11 +317,11 @@ export default function TelemetryDrawer({ session, externalTabRequest }) {
                     <Cpu className="h-3.5 w-3.5 text-neutral-600" strokeWidth={1.6} />
                     双区工作记忆调度（0 额外 API）
                   </span>
-                  <span className="rounded bg-white px-1.5 py-0.5 font-mono text-[10px] text-neutral-700 border border-neutral-200">
+                  <span className="rounded bg-white px-1.5 py-0.5 font-mono text-xs text-neutral-700 border border-neutral-200">
                     ¥0.00
                   </span>
                 </div>
-                <div className="text-[11px] text-neutral-600 leading-relaxed">
+                <div className="text-xs text-neutral-600 leading-relaxed">
                   <div>
                     • 静态常驻区：现行规范基线（Prefix Cache 命中{" "}
                     <span className="font-mono font-semibold text-neutral-900">{cachePct}%</span>）
@@ -345,11 +345,11 @@ export default function TelemetryDrawer({ session, externalTabRequest }) {
                     <History className="h-3.5 w-3.5 text-neutral-600" strokeWidth={1.6} />
                     旧方案弃用溯源与代码演进
                   </span>
-                  <span className="font-mono text-[10px] text-neutral-500">AST + Diff</span>
+                  <span className="font-mono text-xs text-neutral-500">AST + Diff</span>
                 </div>
 
                 {recalledDecisions.length === 0 ? (
-                  <div className="rounded-xl border border-emerald-200 bg-emerald-50 p-3 text-[11px] text-emerald-900">
+                  <div className="rounded-xl border border-emerald-200 bg-emerald-50 p-3 text-xs text-emerald-900">
                     当前代码未触发任何历史已弃用反模式，符合团队现行工程实现标准。
                   </div>
                 ) : (
@@ -359,48 +359,48 @@ export default function TelemetryDrawer({ session, externalTabRequest }) {
                       className="rounded-xl border border-neutral-200 bg-white p-3 space-y-2"
                     >
                       <div className="flex flex-wrap items-center justify-between gap-1">
-                        <span className="font-mono text-[10px] rounded bg-neutral-100 px-1.5 py-0.5 text-neutral-800">
+                        <span className="font-mono text-xs rounded bg-neutral-100 px-1.5 py-0.5 text-neutral-800">
                           {d.norm_citation}
                         </span>
-                        <span className="font-mono text-[10px] rounded bg-amber-50 border border-amber-200 px-1.5 py-0.5 text-amber-900">
+                        <span className="font-mono text-xs rounded bg-amber-50 border border-amber-200 px-1.5 py-0.5 text-amber-900">
                           依据 {d.incident_ref}
                         </span>
                       </div>
                       <div className="font-semibold text-neutral-900 leading-snug">
                         {d.title}
                       </div>
-                      <p className="text-[11px] leading-relaxed text-neutral-700">
+                      <p className="text-xs leading-relaxed text-neutral-700">
                         <strong className="text-neutral-900">为什么被舍弃：</strong>
                         {d.why_abandoned}
                       </p>
 
                       <div className="space-y-1">
-                        <div className="text-[10px] font-medium text-red-700">
+                        <div className="text-xs font-medium text-red-700">
                           改前已舍弃写法（{d.superseded_norm || "历史旧写法"}）：
                         </div>
-                        <pre className="overflow-x-auto rounded-lg border border-red-200 bg-red-50/40 p-2 font-mono text-[10px] leading-relaxed text-neutral-800">
+                        <pre className="overflow-x-auto rounded-lg border border-red-200 bg-red-50/40 p-2 font-mono text-xs leading-relaxed text-neutral-800">
                           {d.deprecated_code}
                         </pre>
                       </div>
 
                       <div className="space-y-1">
-                        <div className="text-[10px] font-medium text-emerald-700">
+                        <div className="text-xs font-medium text-emerald-700">
                           现行替代标准实现：
                         </div>
                         {session.mode === "exam" ? (
-                          <div className="flex items-center gap-1.5 rounded-lg border border-neutral-200 bg-neutral-50 p-2 text-[11px] text-neutral-600">
+                          <div className="flex items-center gap-1.5 rounded-lg border border-neutral-200 bg-neutral-50 p-2 text-xs text-neutral-600">
                             <Lock className="h-3.5 w-3.5 shrink-0 text-neutral-500" />
                             正式考核闭卷模式下隐藏示范代码，请依据上述弃用原因独立重构。
                           </div>
                         ) : (
-                          <pre className="overflow-x-auto rounded-lg border border-emerald-200 bg-emerald-50/40 p-2 font-mono text-[10px] leading-relaxed text-neutral-900">
+                          <pre className="overflow-x-auto rounded-lg border border-emerald-200 bg-emerald-50/40 p-2 font-mono text-xs leading-relaxed text-neutral-900">
                             {d.replacement_code}
                           </pre>
                         )}
                       </div>
 
                       {(d.sop_steps || []).length > 0 && (
-                        <details className="rounded-lg border border-neutral-200 bg-neutral-50 p-2 text-[11px]">
+                        <details className="rounded-lg border border-neutral-200 bg-neutral-50 p-2 text-xs">
                           <summary className="cursor-pointer font-medium text-neutral-800">
                             查看关联排障 SOP（{d.sop_steps.length} 步）
                           </summary>
@@ -420,10 +420,10 @@ export default function TelemetryDrawer({ session, externalTabRequest }) {
               <section className="space-y-2">
                 <div className="flex items-center justify-between font-semibold text-neutral-900">
                   <span>个人成长记忆与遗忘衰减</span>
-                  <span className="text-[10px] font-normal text-neutral-500">仅本人教学可见</span>
+                  <span className="text-xs font-normal text-neutral-500">仅本人教学可见</span>
                 </div>
                 {internMemory.length === 0 ? (
-                  <div className="rounded-xl border border-neutral-200 bg-neutral-50 p-3 text-[11px] leading-relaxed text-neutral-600">
+                  <div className="rounded-xl border border-neutral-200 bg-neutral-50 p-3 text-xs leading-relaxed text-neutral-600">
                     暂无历史踩坑记录；提交实战后将自动追踪薄弱主题，并在独立通过压测后按{" "}
                     <span className="font-mono">0.35x</span> 指数衰减淡出（不计入考核扣分）。
                   </div>
@@ -440,7 +440,7 @@ export default function TelemetryDrawer({ session, externalTabRequest }) {
                           <div className="flex items-center justify-between gap-2">
                             <span className="font-medium text-neutral-900">{m.topic_label}</span>
                             <span
-                              className={`rounded px-1.5 py-0.5 text-[10px] font-medium ${
+                              className={`rounded px-1.5 py-0.5 text-xs font-medium ${
                                 isDigested
                                   ? "bg-emerald-50 text-emerald-700"
                                   : "bg-amber-50 text-amber-800"
@@ -455,7 +455,7 @@ export default function TelemetryDrawer({ session, externalTabRequest }) {
                               style={{ width: `${pct}%` }}
                             />
                           </div>
-                          <p className="text-[10px] leading-relaxed text-neutral-500">
+                          <p className="text-xs leading-relaxed text-neutral-500">
                             {m.last_reason}
                           </p>
                         </div>
