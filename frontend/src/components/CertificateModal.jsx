@@ -11,9 +11,9 @@ import {
 import { CheckCircle2, Download, ShieldAlert, ShieldCheck, X } from "lucide-react";
 
 const LAB_TITLE_MAP = {
-  lab_concurrency_hotfix: "高并发优惠券秒杀超卖故障排障",
-  lab_sqli_redaction: "遗留用户订单查询模块补齐与合规加固",
-  lab_ratelimit_api: "带限流与防幻觉规则的企业退款策略服务",
+  lab_concurrency_hotfix: "高并发优惠券秒杀超卖缺陷修复",
+  lab_sqli_redaction: "遗留订单查询服务重构与安全加固",
+  lab_ratelimit_api: "企业级退款策略与接口限流服务研发",
 };
 
 const SHORT_STAGE_LABELS = {
@@ -143,28 +143,39 @@ export default function CertificateModal({ open, onClose, data }) {
           {/* Radar + Evidence */}
           <div className="grid grid-cols-1 gap-5 md:grid-cols-2">
             <div className="rounded-xl border border-slate-200 bg-slate-50/60 p-4">
-              <div className="mb-2 text-sm font-semibold text-slate-800">
+              <div className="mb-1 text-sm font-semibold text-slate-800">
                 全流程能力雷达图
               </div>
-              <div className="h-64 w-full">
+              <div className="h-[300px] w-full">
                 <ResponsiveContainer width="100%" height="100%">
                   <RadarChart
                     data={radarData}
-                    outerRadius="64%"
-                    margin={{ top: 18, right: 48, bottom: 18, left: 48 }}
+                    cx="50%"
+                    cy="52%"
+                    outerRadius="74%"
+                    margin={{ top: 12, right: 20, bottom: 12, left: 20 }}
                   >
                     <PolarGrid stroke="#cbd5e1" />
                     <PolarAngleAxis
                       dataKey="subject"
                       tick={{ fill: "#334155", fontSize: 12, fontWeight: 600 }}
                     />
-                    <PolarRadiusAxis domain={[0, 100]} tick={{ fontSize: 10 }} />
+                    <PolarRadiusAxis
+                      angle={90}
+                      domain={[0, 100]}
+                      tickCount={5}
+                      axisLine={false}
+                      tick={{ fill: "#64748b", fontSize: 10 }}
+                      tickFormatter={(v) => (v === 0 ? "" : String(v))}
+                    />
                     <Radar
                       name="能力得分"
                       dataKey="score"
                       stroke="#4f46e5"
+                      strokeWidth={2.2}
                       fill="#6366f1"
                       fillOpacity={0.35}
+                      dot={{ r: 3.5, fill: "#4f46e5", stroke: "#ffffff", strokeWidth: 1.5 }}
                     />
                     <Tooltip
                       formatter={(val, _name, props) => [`${val} 分`, props?.payload?.fullName || "得分"]}
@@ -172,6 +183,19 @@ export default function CertificateModal({ open, onClose, data }) {
                   </RadarChart>
                 </ResponsiveContainer>
               </div>
+              {radarData.length > 0 && (
+                <div className="mt-2 flex flex-wrap justify-center gap-1.5">
+                  {radarData.map((item) => (
+                    <span
+                      key={item.subject}
+                      className="rounded-md border border-slate-200 bg-white px-2 py-0.5 text-[11px] font-medium text-slate-700"
+                    >
+                      {item.subject}{" "}
+                      <span className="font-bold text-indigo-700">{item.score}分</span>
+                    </span>
+                  ))}
+                </div>
+              )}
             </div>
 
             <div className="space-y-3 rounded-xl border border-slate-200 bg-slate-50/60 p-4">
