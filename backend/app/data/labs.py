@@ -4,17 +4,17 @@ from typing import Dict, List
 
 PROJECT_STATE_PIPELINES: Dict[str, Dict] = {
     "completed": {
-        "state_label": "存量系统 · 故障排查",
+        "state_label": "故障排查",
         "stages": ["日志排障与根因定位", "最小侵入修复", "并发回归压测", "靶向追问与故障复盘"],
         "default_weights": [20, 30, 30, 20],
     },
     "half_completed": {
-        "state_label": "迭代演进 · 增量开发",
+        "state_label": "增量开发",
         "stages": ["遗留代码解读与接口对齐", "增量编码与合规加固", "安全与边界压测", "靶向追问与PR交付"],
         "default_weights": [20, 35, 25, 20],
     },
     "unstarted": {
-        "state_label": "全新研发 · 从零构建",
+        "state_label": "重构构建",
         "stages": ["模糊需求澄清", "架构与接口设计", "核心编码实现", "限流与边界压测", "靶向追问与规范交付"],
         "default_weights": [15, 15, 30, 20, 20],
     },
@@ -25,7 +25,7 @@ GOLDEN_LABS: Dict[str, Dict] = {
         "id": "lab_concurrency_hotfix",
         "title": "高并发优惠券秒杀超卖缺陷修复",
         "project_state": "completed",
-        "state_label": "存量系统 · 故障排查",
+        "state_label": "故障排查",
         "pipeline_stages": PROJECT_STATE_PIPELINES["completed"]["stages"],
         "default_weights": PROJECT_STATE_PIPELINES["completed"]["default_weights"],
         "required_symbols": ["claim_coupon"],
@@ -115,7 +115,7 @@ def claim_coupon(db_path: str, user_id: str, coupon_id: int) -> bool:
         "id": "lab_sqli_redaction",
         "title": "遗留订单查询服务重构与安全加固",
         "project_state": "half_completed",
-        "state_label": "迭代演进 · 增量开发",
+        "state_label": "增量开发",
         "pipeline_stages": PROJECT_STATE_PIPELINES["half_completed"]["stages"],
         "default_weights": PROJECT_STATE_PIPELINES["half_completed"]["default_weights"],
         "required_symbols": ["query_user_orders"],
@@ -214,7 +214,7 @@ def query_user_orders(
         "id": "lab_ratelimit_api",
         "title": "企业级退款策略与接口限流服务研发",
         "project_state": "unstarted",
-        "state_label": "全新研发 · 从零构建",
+        "state_label": "重构构建",
         "pipeline_stages": PROJECT_STATE_PIPELINES["unstarted"]["stages"],
         "default_weights": PROJECT_STATE_PIPELINES["unstarted"]["default_weights"],
         "required_symbols": ["RefundPolicyService"],
