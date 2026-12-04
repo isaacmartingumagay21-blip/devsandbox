@@ -659,6 +659,9 @@ def submit_stage_deliverable(
             )
 
     return _serialize_session(_load_session_and_task(session_id))
+
+
+@router.post("/sessions/{session_id}/targeted-qa/generate")
 def api_generate_targeted_qa(session_id: str, current_user: Dict = Depends(get_current_user)) -> Dict:
     bundle = _load_session_and_task(session_id, current_user)
     row = bundle["row"]

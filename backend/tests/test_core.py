@@ -520,6 +520,9 @@ def test_layered_memory_consolidation_rbac_multihop_and_sop():
         stu_headers = {"Authorization": f"Bearer {stu_login.json()['token']}"}
         s_r = client.post("/api/intern/sessions", headers=stu_headers, json={"task_id": "task_default_concurrency"})
         sid = s_r.json()["session_id"]
+        qa_r = client.post(f"/api/intern/sessions/{sid}/targeted-qa/generate", headers=stu_headers)
+        assert qa_r.status_code == 200
+        assert len(qa_r.json()["questions"]) >= 2
         sop_r = client.post(f"/api/enterprise/reports/{sid}/consolidate-sop", headers=ent_headers)
         assert sop_r.status_code == 200
         assert len(sop_r.json()["steps"]) == 4
