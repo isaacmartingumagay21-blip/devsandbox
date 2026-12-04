@@ -133,9 +133,9 @@ export default function App() {
   const isIntern = user.role === "intern";
 
   return (
-    <div className="min-h-screen bg-[#fafafa] text-neutral-900">
+    <div className="product-ui min-h-screen bg-[#f5f7fb] text-neutral-900">
       {/* Quiet Developer Top Bar */}
-      <header className="z-30 border-b border-neutral-200 bg-white md:sticky md:top-0">
+      <header className="app-header relative z-30 border-b border-neutral-200 bg-white">
         <div className="mx-auto flex max-w-[1640px] flex-wrap items-center justify-between gap-3 px-6 py-3 lg:px-10">
           <div className="flex items-center gap-3">
             <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-neutral-900 text-white">
@@ -258,7 +258,7 @@ export default function App() {
       )}
 
       {/* Role-Aware Main Content */}
-      <main className="mx-auto max-w-[1640px] px-6 py-6 lg:px-10">
+      <main className="mx-auto max-w-[1520px] px-4 py-7 sm:px-6 lg:px-10">
         {isIntern && (
           <InternWorkbench
             tasks={tasks}

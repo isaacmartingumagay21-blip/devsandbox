@@ -81,6 +81,7 @@ export default function EnterprisePortal({
 }) {
   const [subTab, setSubTab] = useState("publish"); // publish | review | norms
   const [publishMode, setPublishMode] = useState("template"); // template | custom_lab
+  const [showAcceptanceSettings, setShowAcceptanceSettings] = useState(false);
   const [showAddNorm, setShowAddNorm] = useState(false);
   const [baselines, setBaselines] = useState([]);
   const [norms, setNorms] = useState([]);
@@ -491,7 +492,7 @@ export default function EnterprisePortal({
             }`}
           >
             <BookOpen className="h-3.5 w-3.5" strokeWidth={1.6} />
-            工程记忆演进流（{memoryOverview.decision_evolutions?.length || 4}）
+            团队知识库（{memoryOverview.decision_evolutions?.length || 4}）
           </button>
         </div>
 
@@ -507,10 +508,10 @@ export default function EnterprisePortal({
             <div className="flex flex-wrap items-center justify-between gap-3 border-b border-neutral-200 pb-4">
               <div>
                 <h2 className="text-base font-semibold text-neutral-900">
-                  发布实训 / 考核任务与自定义课题
+                  创建一项实训任务
                 </h2>
                 <p className="mt-1 text-xs text-neutral-600">
-                  可直接使用内置课题快速发题，也可导入项目文件并配置自动判卷用例。
+                  选好课题、确认验收要求，发布口令后即可邀请学生开始。
                 </p>
               </div>
               <div className="flex flex-wrap items-center gap-1.5 rounded-lg border border-neutral-200 bg-neutral-100 p-1">
@@ -687,7 +688,7 @@ export default function EnterprisePortal({
             ) : (
               <>
                 <div className="mt-4 flex flex-wrap items-center justify-end gap-1.5">
-                  <span className="text-xs text-neutral-600">快速套用行业基线模板：</span>
+                  <span className="text-xs text-neutral-600">验收模板：</span>
                   {baselines.map((b) => (
                     <button
                       key={b.id}
@@ -750,7 +751,7 @@ export default function EnterprisePortal({
                         />
                       </div>
                       <div>
-                        <label className="text-xs font-semibold text-neutral-800">交付及格线</label>
+                        <label className="text-xs font-semibold text-neutral-800">通过分数</label>
                         <input
                           type="number"
                           min="40"
@@ -762,7 +763,7 @@ export default function EnterprisePortal({
                       </div>
                       <div>
                         <label className="text-xs font-semibold text-neutral-800">
-                          单人推理预算上限 (¥)
+                          单人 AI 费用上限（元）
                         </label>
                         <input
                           type="number"
@@ -790,12 +791,24 @@ export default function EnterprisePortal({
                     </div>
                   </div>
 
-                  {/* Right Column: Weights & Redlines + On-Demand Custom Norm Drawer */}
+                  {/* Acceptance defaults are ready to publish; detailed controls are optional. */}
                   <div className="space-y-4 lg:col-span-6">
+                    <div className="rounded-xl border border-blue-100 bg-blue-50/60 p-5">
+                      <div className="flex items-center gap-2 font-semibold text-neutral-900"><ShieldCheck className="h-5 w-5 text-blue-600" />确认验收要求</div>
+                      <p className="mt-2 text-sm leading-relaxed text-neutral-600">已根据所选课题配置评分规则，可直接发布，也可以按企业要求调整。</p>
+                      <div className="mt-4 grid grid-cols-3 gap-2">
+                        <div><div className="text-xl font-semibold text-blue-700">{passScore}<span className="ml-1 text-xs font-normal">分</span></div><div className="mt-1 text-xs text-neutral-500">通过分数</div></div>
+                        <div><div className="text-xl font-semibold text-neutral-900">{Object.keys(weights).length}<span className="ml-1 text-xs font-normal">阶段</span></div><div className="mt-1 text-xs text-neutral-500">独立评分</div></div>
+                        <div><div className="text-xl font-semibold text-neutral-900">{redlines.length}<span className="ml-1 text-xs font-normal">项</span></div><div className="mt-1 text-xs text-neutral-500">安全要求</div></div>
+                      </div>
+                      <button type="button" aria-expanded={showAcceptanceSettings} onClick={() => setShowAcceptanceSettings((v) => !v)} className="mt-5 rounded-lg border border-blue-200 bg-white px-3 py-2 text-sm font-medium text-blue-700 hover:bg-blue-50">{showAcceptanceSettings ? "收起详细设置" : "调整评分与安全要求"}</button>
+                    </div>
+                    {Math.abs(weightSum - 100) > 0.5 && <p role="alert" className="rounded-lg bg-red-50 p-3 text-sm text-red-700">评分占比合计为 {weightSum}%，请展开设置并调整为 100%。</p>}
+                    <div className={showAcceptanceSettings ? "space-y-4" : "hidden"}>
                     <div className="rounded-lg border border-neutral-200 bg-neutral-50 p-4">
                       <div className="mb-2.5 flex items-center justify-between text-xs">
                         <span className="font-semibold text-neutral-800">
-                          阶段评分权重（合计须等于 100%）
+                          各阶段评分占比
                         </span>
                         <span
                           className={`font-mono font-semibold tabular-nums ${
@@ -828,7 +841,7 @@ export default function EnterprisePortal({
                     <div>
                       <div className="mb-2 flex items-center justify-between text-xs">
                         <span className="font-semibold text-neutral-800">
-                          交付红线一票否决项（命中即阻断交付）
+                          必须满足的安全要求
                         </span>
                         <button
                           type="button"
@@ -949,6 +962,7 @@ export default function EnterprisePortal({
                         </div>
                       )}
                     </div>
+                    </div>
                   </div>
                 </div>
 
@@ -956,7 +970,7 @@ export default function EnterprisePortal({
                   <button
                     type="button"
                     onClick={handlePublishTask}
-                    disabled={creating}
+                    disabled={creating || Math.abs(weightSum - 100) > 0.5}
                     className="inline-flex items-center gap-1.5 rounded-lg bg-neutral-900 px-5 py-2.5 text-xs font-semibold text-white transition-colors hover:bg-neutral-800 disabled:opacity-60"
                   >
                     <PlusCircle className="h-4 w-4" strokeWidth={1.6} />

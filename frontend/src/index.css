@@ -32,3 +32,35 @@
 ::-webkit-scrollbar-thumb:hover {
   background: #a1a1aa;
 }
+
+/* Shared product typography and interaction language. */
+@layer base {
+  html { font-size: 16px; scroll-padding-top: 24px; }
+  body { font-family: Inter, "Segoe UI", "Microsoft YaHei", "PingFang SC", sans-serif; }
+  button, input, select, textarea { font: inherit; }
+  button, input, select, textarea { -webkit-tap-highlight-color: transparent; }
+  :focus-visible { outline: 3px solid #93c5fd; outline-offset: 3px; }
+}
+.product-ui .text-xs { font-size: 0.875rem; line-height: 1.55; }
+.product-ui .text-sm { font-size: 0.9375rem; line-height: 1.6; }
+.product-ui h2 { font-size: 1.25rem; line-height: 1.4; letter-spacing: -0.02em; }
+.product-ui h3 { font-size: 1rem; line-height: 1.5; }
+.product-ui input:not([type="checkbox"]):not([type="range"]),
+.product-ui select { min-height: 42px; }
+.product-ui input[type="checkbox"], .product-ui input[type="range"] { accent-color: #2563eb; }
+.product-ui textarea { line-height: 1.8; }
+.product-ui button.bg-neutral-900, .product-ui button.bg-slate-900 { background-color: #2563eb; }
+.product-ui button.bg-neutral-900:hover, .product-ui button.bg-slate-900:hover { background-color: #1d4ed8; }
+.product-ui button:disabled { cursor: not-allowed; }
+.product-ui main > div { animation: workspace-in 180ms ease-out; }
+.product-ui main .rounded-xl.border.bg-white { box-shadow: 0 2px 8px rgb(15 23 42 / 0.025); }
+.product-ui pre, .product-ui .font-mono { font-family: "Cascadia Code", Consolas, "Microsoft YaHei", monospace; }
+.product-ui pre { line-height: 1.75; }
+.product-ui input, .product-ui select, .product-ui textarea { max-width: 100%; min-width: 0; }
+.product-ui .min-w-0 { overflow-wrap: anywhere; }
+@keyframes workspace-in { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: translateY(0); } }
+@media (prefers-reduced-motion: reduce) { .product-ui main > div { animation: none; } }
+@media (max-width: 640px) {
+  .product-ui h2 { font-size: 1.125rem; }
+  .product-ui .app-header > div { padding-left: 16px; padding-right: 16px; }
+}

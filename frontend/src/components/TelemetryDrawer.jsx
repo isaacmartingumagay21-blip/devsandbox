@@ -57,7 +57,7 @@ export default function TelemetryDrawer({ session, externalTabRequest }) {
             className="text-xs font-medium"
             style={{ writingMode: "vertical-rl" }}
           >
-            观测与记忆
+            运行记录
           </span>
           {recalledDecisions.length > 0 ? (
             <span

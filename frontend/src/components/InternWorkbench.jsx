@@ -49,6 +49,17 @@ const QUICK_QUESTIONS_BY_LAB = {
   ],
 };
 
+
+function getWritingOutline(stageName = "") {
+  if (stageName.includes("排障")) return "一、故障现象\n（发生了什么？哪些数据说明存在问题？）\n\n二、根因分析\n（问题出在哪段流程？为什么会发生？）\n\n三、修复方案\n（准备改哪里？如何保持原有接口可用？）\n\n四、验证方法\n（用哪些正常、边界或并发场景证明修复有效？）\n";
+  return "一、任务目标\n（要解决什么业务问题？）\n\n二、接口与实现方案\n（输入、输出与模块如何配合？）\n\n三、边界与异常处理\n（哪些输入需要拒绝？失败时如何返回？）\n\n四、验收方法\n（用哪些具体场景检查结果？）\n";
+}
+const PRACTICE_INFO = {
+  completed: { title: "修复优惠券超卖", description: "从线上告警定位并发问题，修复库存扣减逻辑。", skills: "日志排查 · 并发控制 · 回归验证" },
+  half_completed: { title: "改造订单查询接口", description: "接手已有代码，补齐查询功能与数据安全保护。", skills: "代码阅读 · SQL 安全 · 数据脱敏" },
+  unstarted: { title: "构建退款规则服务", description: "从需求澄清开始，实现退款判定与接口限流。", skills: "需求分析 · 接口设计 · 业务实现" },
+};
+
 function getStageKind(stageName = "") {
   if (
     stageName.includes("编码") ||
@@ -176,7 +187,7 @@ export default function InternWorkbench({
     if (!session?.pipeline_stages) return;
     const stName = session.pipeline_stages[activeStageIdx];
     if (!stName) return;
-    const saved = session.stage_deliverables?.[stName]?.content || "";
+    const saved = session.stage_deliverables?.[stName]?.content || getWritingOutline(stName);
     setDeliverableText(saved);
   }, [session?.session_id, session?.stage_deliverables, activeStageIdx, session?.pipeline_stages]);
 
@@ -197,7 +208,8 @@ export default function InternWorkbench({
 
   useEffect(() => {
     if (chatEndRef.current) {
-      chatEndRef.current.scrollIntoView({ behavior: "smooth" });
+      const container = chatEndRef.current.parentElement;
+      if (container) container.scrollTop = container.scrollHeight;
     }
   }, [session?.messages?.length]);
 
@@ -400,7 +412,7 @@ export default function InternWorkbench({
       const sub = updated.latest_submission;
       onShowToast?.(
         sub?.sandbox_passed
-          ? "隔离压测全绿通过！已进入压测诊断页，可继续完成靶向追问。"
+          ? "隔离压测全绿通过！已进入压测诊断页，可继续完成答辩复盘。"
           : "已生成隔离压测与多智能体诊断报告，请查看精确行号缺陷并修改重交。",
         sub?.sandbox_passed ? "success" : "info"
       );
@@ -453,7 +465,7 @@ export default function InternWorkbench({
       setQaStarted(false);
       setPasteCount(0);
       loadMySessions();
-      onShowToast?.("靶向追问评估完成，已生成可信交付评估报告！", "success");
+      onShowToast?.("答辩复盘评估完成，已生成可信交付评估报告！", "success");
     } catch (err) {
       onShowToast?.(err.message, "error");
     } finally {
@@ -593,10 +605,10 @@ export default function InternWorkbench({
             </div>
             <div>
               <h2 className="text-sm font-semibold text-neutral-900">
-                实训任务大厅 · {currentUser?.display_name || internName}
+                {currentUser?.display_name || internName}，开始今天的实训
               </h2>
               <p className="text-xs text-neutral-500">
-                输入企业考核口令入场，或选择平台内置靶场开展分阶段实战练习
+                领取企业任务，或从一个真实业务场景开始练习。
               </p>
             </div>
           </div>
@@ -614,17 +626,17 @@ export default function InternWorkbench({
 
         {/* Dedicated 1: Invite Code Entry (Separated from Built-in Labs) */}
         <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
-          <section className="flex flex-col justify-between rounded-xl border border-neutral-200 bg-white p-5 lg:col-span-5">
+          <section className="flex flex-col self-start rounded-xl border border-blue-200 bg-white p-6 lg:col-span-4">
             <div>
               <div className="inline-flex items-center gap-1.5 rounded-md border border-neutral-200 bg-neutral-50 px-2 py-0.5 text-xs font-medium text-neutral-700">
                 <KeyRound className="h-3 w-3" strokeWidth={1.6} />
-                入口 1 · 企业考核口令
+                企业任务
               </div>
               <h3 className="mt-3 text-base font-semibold text-neutral-900">
                 凭口令领取企业任务
               </h3>
               <p className="mt-1.5 text-xs leading-relaxed text-neutral-600">
-                输入企业主管发送的任务口令，载入该企业专属背景、阶段权重与交付红线。
+                输入主管发给你的任务口令，即可查看任务要求并开始作答。
               </p>
               <form onSubmit={handleJoinByInviteCode} className="mt-4 flex gap-2">
                 <input
@@ -645,25 +657,26 @@ export default function InternWorkbench({
             </div>
 
             <div className="mt-4 rounded-lg border border-neutral-200 bg-neutral-50 p-3 text-xs text-neutral-600">
-              预置口令：<code className="font-mono font-semibold text-neutral-900">HOTFIX-101</code>（故障排查）、{" "}
+              也可试用演示任务：<code className="font-mono font-semibold text-neutral-900">HOTFIX-101</code>（故障排查）、{" "}
               <code className="font-mono font-semibold text-neutral-900">SEC-202</code>（增量开发）、{" "}
               <code className="font-mono font-semibold text-neutral-900">API-303</code>（重构构建）
             </div>
           </section>
 
           {/* Dedicated 2: Built-in Practice Labs */}
-          <section className="rounded-xl border border-neutral-200 bg-white p-5 lg:col-span-7">
+          <section className="rounded-xl border border-neutral-200 bg-white p-6 lg:col-span-8">
             <div className="flex items-center justify-between gap-2">
               <div className="inline-flex items-center gap-1.5 rounded-md border border-neutral-200 bg-neutral-50 px-2 py-0.5 text-xs font-medium text-neutral-700">
                 <BookOpen className="h-3 w-3" strokeWidth={1.6} />
-                入口 2 · 内置实训靶场
+                自主练习
               </div>
-              <span className="text-xs text-neutral-400">独立于企业自建任务的练习库</span>
+              <span className="text-xs text-neutral-400">选择一个场景，逐步完成项目</span>
             </div>
 
             <div className="mt-3 grid grid-cols-1 gap-3 md:grid-cols-3">
-              {tasks.slice(0, 3).map((t) => {
+              {tasks.filter((t) => t.id.startsWith("task_default_")).slice(0, 3).map((t) => {
                 const stages = Object.keys(t.weights || {});
+                const info = PRACTICE_INFO[t.project_state] || { title: t.title, description: "完成分阶段项目练习。", skills: "工程实践" };
                 return (
                   <div
                     key={t.id}
@@ -678,24 +691,10 @@ export default function InternWorkbench({
                           {t.invite_code}
                         </span>
                       </div>
-                      <h4 className="mt-2 text-xs font-semibold leading-snug text-neutral-900">
-                        {t.title}
-                      </h4>
-                      <div className="mt-2 space-y-1">
-                        {stages.map((st, idx) => (
-                          <div
-                            key={st}
-                            className="flex items-center justify-between text-xs text-neutral-600"
-                          >
-                            <span className="truncate">
-                              {idx + 1}. {st}
-                            </span>
-                            <span className="font-mono tabular-nums text-neutral-500">
-                              {t.weights[st]}%
-                            </span>
-                          </div>
-                        ))}
-                      </div>
+                      <h4 className="mt-4 text-base font-semibold leading-snug text-neutral-900">{info.title}</h4>
+                      <p className="mt-2 min-h-16 text-sm leading-relaxed text-neutral-600">{info.description}</p>
+                      <p className="mt-3 border-t border-neutral-200 pt-3 text-xs leading-relaxed text-blue-700">{info.skills}</p>
+                      <div className="mt-3 flex items-center gap-1 text-xs text-neutral-500"><BookOpen className="h-3.5 w-3.5" />{stages.length} 个阶段 · 提供分步提示</div>
                     </div>
 
                     <button
@@ -703,7 +702,7 @@ export default function InternWorkbench({
                       onClick={() => handleStartSession(t.id, currentUser?.display_name || internName, true)}
                       className="mt-3 inline-flex w-full items-center justify-center gap-1.5 rounded-lg bg-neutral-900 px-3 py-2 text-xs font-medium text-white transition-colors hover:bg-neutral-800"
                     >
-                      开始实训
+                      开始练习
                       <ArrowRight className="h-3.5 w-3.5" strokeWidth={1.6} />
                     </button>
                   </div>
@@ -894,7 +893,7 @@ export default function InternWorkbench({
                 onClick={() => setActiveStageIdx(idx)}
                 className={`flex flex-1 items-center justify-between gap-2 rounded-lg border px-3 py-2.5 text-left transition-colors ${
                   isCurrent
-                    ? "border-neutral-900 bg-neutral-50 ring-1 ring-neutral-900"
+                    ? "border-blue-600 bg-blue-50 ring-1 ring-blue-600"
                     : "border-neutral-200 bg-white hover:border-neutral-300"
                 }`}
               >
@@ -943,7 +942,7 @@ export default function InternWorkbench({
               <div className="flex items-center justify-between">
                 <h3 className="flex items-center gap-1.5 text-sm font-semibold text-neutral-900">
                   <Flame className="h-4 w-4 text-neutral-500" strokeWidth={1.6} />
-                  原始需求与现场素材
+                  任务背景与故障线索
                 </h3>
                 <span className="text-xs text-neutral-400">待整理为工程规范</span>
               </div>
@@ -972,7 +971,7 @@ export default function InternWorkbench({
               <div className="mb-2 flex items-center justify-between">
                 <h3 className="flex items-center gap-1.5 text-xs font-semibold text-neutral-900">
                   <Bot className="h-4 w-4 text-neutral-500" strokeWidth={1.6} />
-                  产品经理沟通记录（边界不确定时可提问）
+                  需求助手 · 有疑问随时提问
                 </h3>
               </div>
 
@@ -1041,7 +1040,7 @@ export default function InternWorkbench({
                 <div className="flex items-center gap-2">
                   <FileText className="h-4 w-4 text-neutral-600" strokeWidth={1.6} />
                   <h3 className="text-sm font-semibold text-neutral-900">
-                    {currentStageName} · 规范化工程交付物
+                    {currentStageName.includes("排障") ? "编写排障报告" : "编写本阶段方案"}
                   </h3>
                   <span className="rounded-md bg-neutral-100 px-2 py-0.5 text-xs font-medium tabular-nums text-neutral-700">
                     占总分权重 {currentStageWeight}%
@@ -1054,16 +1053,16 @@ export default function InternWorkbench({
                   }
                   className="rounded-lg border border-neutral-200 bg-neutral-50 px-2.5 py-1 text-xs font-medium text-neutral-700 transition-colors hover:bg-neutral-100"
                 >
-                  填入规范模板
+                  填入参考示例
                 </button>
               </div>
 
               <p className="mt-2 text-xs leading-relaxed text-neutral-600">
-                请将左侧口语化的客户要求、报警日志或梳理结果整理为清晰、无歧义、分条表述的规范化工程文本；提交后系统按契约完整性独立评分并计入总分权重。
+                结合左侧任务材料，按提纲写清你的判断、方案和验证方法。提交后将获得评分与改进建议。
               </p>
 
               <textarea
-                rows={12}
+                rows={14}
                 value={deliverableText}
                 onChange={(e) => setDeliverableText(e.target.value)}
                 placeholder="在此编写规范化的工程交付文本（分条说明目标、契约参数、边界条件与异常返回）"
@@ -1080,7 +1079,7 @@ export default function InternWorkbench({
                   <CheckCircle2 className="h-4 w-4" strokeWidth={1.6} />
                   {loadingDeliverable
                     ? `正在评估本阶段交付物（已耗时 ${elapsedDeliverableSec}s）...`
-                    : "提交本阶段交付物并评分"}
+                    : "提交报告，获取反馈"}
                 </button>
 
                 {activeStageIdx < stages.length - 1 && (
@@ -1371,7 +1370,7 @@ export default function InternWorkbench({
             {loadingSubmit && (
               <div className="mt-3 rounded-lg border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-xs leading-relaxed text-slate-700">
                 正在依次执行：<strong>0 词元前置门禁</strong> →{" "}
-                <strong>隔离沙盒压测</strong> → <strong>3 位专员 Agent 并行取证</strong> →{" "}
+                <strong>自动验收测试</strong> → <strong>3 位专员 Agent 并行取证</strong> →{" "}
                 <strong>总审仲裁汇总</strong>（真实推理约需 15–30 秒，已耗时 {elapsedSubmitSec}s）
               </div>
             )}
@@ -1553,7 +1552,7 @@ export default function InternWorkbench({
       {currentStageKind === "qa" && (
         <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
           {/* Left: Targeted Q&A */}
-          <div className="rounded-xl border border-neutral-200 bg-white p-5 lg:col-span-7">
+          <div className="rounded-xl border border-neutral-200 bg-white p-6 lg:col-span-8">
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-2">
                 <ShieldCheck className="h-4 w-4 text-neutral-600" strokeWidth={1.6} />
@@ -1592,7 +1591,7 @@ export default function InternWorkbench({
                   {loadingQA
                     ? `正在生成追问（已耗时 ${elapsedQASec}s）...`
                     : latestSub?.sandbox_passed
-                    ? "开始靶向追问（2 题 · 90 秒/题）"
+                    ? "开始答辩复盘（2 题 · 90 秒/题）"
                     : "需先通过代码隔离压测"}
                 </button>
               </div>
