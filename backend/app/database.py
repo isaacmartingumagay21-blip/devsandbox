@@ -121,7 +121,7 @@ CREATE TABLE IF NOT EXISTS token_ledger (
 DEFAULT_TASK_CONFIGS = [
     ("task_default_concurrency", "lab_concurrency_hotfix", "anti_loss", "training", "HOTFIX-101"),
     ("task_default_sqli", "lab_sqli_redaction", "security_compliance", "training", "SEC-202"),
-    ("task_default_ratelimit", "lab_ratelimit_api", "agile_delivery", "exam", "API-303"),
+    ("task_default_ratelimit", "lab_ratelimit_api", "agile_delivery", "training", "API-303"),
 ]
 
 
@@ -210,7 +210,7 @@ def _create_schema_and_seed(conn: sqlite3.Connection) -> None:
         for task_id, lab_id, _baseline_id, mode, _invite in DEFAULT_TASK_CONFIGS:
             lab = GOLDEN_LABS[lab_id]
             expected_title = f"{lab['title']}（{'训练模式' if mode == 'training' else '正式考核'}）"
-            conn.execute("UPDATE tasks SET title = ? WHERE id = ?", (expected_title, task_id))
+            conn.execute("UPDATE tasks SET title = ?, mode = ? WHERE id = ?", (expected_title, mode, task_id))
 
 
 def get_connection() -> sqlite3.Connection:

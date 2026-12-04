@@ -138,62 +138,57 @@ export default function App() {
       <header className="z-30 border-b border-slate-200 bg-white/95 backdrop-blur md:sticky md:top-0">
         <div className="mx-auto flex max-w-[1600px] flex-wrap items-center justify-between gap-3 px-4 py-3">
           <div className="flex items-center gap-3">
-            <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-indigo-600 text-white shadow-sm">
-              <Terminal className="h-5 w-5" />
+            <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-slate-900 text-white">
+              <Terminal className="h-4 w-4" />
             </div>
             <div>
-              <div className="flex items-center gap-2">
-                <h1 className="text-lg font-extrabold tracking-tight text-slate-900">
-                  职境工坊 DevSandbox
-                </h1>
-                <span className="hidden rounded-full bg-indigo-50 px-2.5 py-0.5 text-xs font-bold text-indigo-700 sm:inline-block">
-                  OPC 企业实训与交付验收
-                </span>
-              </div>
-              <p className="text-xs text-slate-500">
-                {status?.engine_mode_label || "正在连接多智能体引擎..."}
+              <h1 className="text-base font-bold tracking-tight text-slate-900">
+                职境工坊 DevSandbox
+              </h1>
+              <p className="hidden text-[11px] text-slate-500 sm:block">
+                企业研发实训与交付验收系统
               </p>
             </div>
           </div>
 
           {/* Role-Restricted Main Navigation */}
-          <nav className="flex items-center gap-1 rounded-xl bg-slate-100 p-1">
+          <nav className="flex items-center gap-1 rounded-lg bg-slate-100 p-1">
             {isIntern && (
               <button
                 onClick={() => setActiveTab("intern")}
-                className={`inline-flex items-center gap-1.5 rounded-lg px-4 py-2 text-sm font-bold transition ${
+                className={`inline-flex items-center gap-1.5 rounded-md px-3.5 py-1.5 text-xs font-semibold transition ${
                   activeTab === "intern"
                     ? "bg-white text-slate-900 shadow-sm"
                     : "text-slate-600 hover:text-slate-900"
                 }`}
               >
-                <Zap className="h-4 w-4 text-indigo-600" />
-                实习生实战端
+                <Zap className="h-3.5 w-3.5 text-slate-700" />
+                实训工作台
               </button>
             )}
             {isEnterprise && (
               <>
                 <button
                   onClick={() => setActiveTab("enterprise")}
-                  className={`inline-flex items-center gap-1.5 rounded-lg px-4 py-2 text-sm font-bold transition ${
+                  className={`inline-flex items-center gap-1.5 rounded-md px-3.5 py-1.5 text-xs font-semibold transition ${
                     activeTab === "enterprise"
                       ? "bg-white text-slate-900 shadow-sm"
                       : "text-slate-600 hover:text-slate-900"
                   }`}
                 >
-                  <Briefcase className="h-4 w-4 text-emerald-600" />
-                  企业管理与验收端
+                  <Briefcase className="h-3.5 w-3.5 text-slate-700" />
+                  任务与审核
                 </button>
                 <button
                   onClick={() => setActiveTab("roi")}
-                  className={`inline-flex items-center gap-1.5 rounded-lg px-4 py-2 text-sm font-bold transition ${
+                  className={`inline-flex items-center gap-1.5 rounded-md px-3.5 py-1.5 text-xs font-semibold transition ${
                     activeTab === "roi"
                       ? "bg-white text-slate-900 shadow-sm"
                       : "text-slate-600 hover:text-slate-900"
                   }`}
                 >
-                  <Cpu className="h-4 w-4 text-amber-600" />
-                  词元与 ROI 观测台
+                  <Cpu className="h-3.5 w-3.5 text-slate-700" />
+                  成本统计
                 </button>
               </>
             )}

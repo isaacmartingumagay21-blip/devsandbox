@@ -54,20 +54,18 @@ import time
 
 
 def claim_coupon(db_path: str, user_id: str, coupon_id: int) -> bool:
-    """尝试为 user_id 领取一张 coupon_id 优惠券。成功返回 True，库存不足返回 False。"""
+    """为 user_id 领取一张 coupon_id 优惠券。成功返回 True，库存不足返回 False。"""
     conn = sqlite3.connect(db_path, timeout=15.0)
     try:
         cur = conn.cursor()
-        # 1. 先查询当前剩余库存
         cur.execute("SELECT stock FROM coupons WHERE id = ?", (coupon_id,))
         row = cur.fetchone()
         if not row or row[0] <= 0:
             return False
 
-        # 模拟真实业务鉴权/风控校验耗时，放大并发窗口
+        # 鉴权与风控校验耗时
         time.sleep(0.01)
 
-        # 2. 再更新扣减库存并写入领券流水
         cur.execute("UPDATE coupons SET stock = stock - 1 WHERE id = ?", (coupon_id,))
         cur.execute(
             "INSERT INTO claims (user_id, coupon_id) VALUES (?, ?)",
@@ -78,6 +76,96 @@ def claim_coupon(db_path: str, user_id: str, coupon_id: int) -> bool:
     finally:
         conn.close()
 ''',
+        "project_files": [
+            {
+                "path": "app/api.py",
+                "editable": False,
+                "content": '''"""HTTP 网关层（只读参考）：接收营销秒杀领券请求并委托给 service.claim_coupon。"""
+
+from app.config import DB_PATH
+from app.service import claim_coupon
+
+
+def post_claim_coupon(request_body: dict) -> dict:
+    user_id = str(request_body.get("user_id", "")).strip()
+    coupon_id = int(request_body.get("coupon_id", 1))
+    if not user_id:
+        return {"code": 400, "ok": False, "message": "missing user_id"}
+
+    ok = claim_coupon(DB_PATH, user_id, coupon_id)
+    if not ok:
+        return {"code": 409, "ok": False, "message": "coupon_sold_out"}
+    return {"code": 200, "ok": True, "message": "claimed"}
+''',
+            },
+            {
+                "path": "app/models.py",
+                "editable": False,
+                "content": '''"""SQLite 表结构定义（只读参考）。"""
+
+SCHEMA_DDL = """
+CREATE TABLE IF NOT EXISTS coupons (
+    id INTEGER PRIMARY KEY,
+    stock INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS claims (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id TEXT NOT NULL,
+    coupon_id INTEGER NOT NULL
+);
+"""
+''',
+            },
+            {
+                "path": "app/config.py",
+                "editable": False,
+                "content": '''"""数据库与连接配置（只读参考）。"""
+
+import sqlite3
+
+DB_PATH = "/var/data/coupons_wal.db"
+BUSY_TIMEOUT_SEC = 15.0
+
+
+def open_wal_connection(db_path: str = DB_PATH) -> sqlite3.Connection:
+    conn = sqlite3.connect(db_path, timeout=BUSY_TIMEOUT_SEC)
+    conn.execute("PRAGMA journal_mode=WAL;")
+    return conn
+''',
+            },
+            {
+                "path": "app/service.py",
+                "editable": True,
+                "content": '''import sqlite3
+import time
+
+
+def claim_coupon(db_path: str, user_id: str, coupon_id: int) -> bool:
+    """为 user_id 领取一张 coupon_id 优惠券。成功返回 True，库存不足返回 False。"""
+    conn = sqlite3.connect(db_path, timeout=15.0)
+    try:
+        cur = conn.cursor()
+        cur.execute("SELECT stock FROM coupons WHERE id = ?", (coupon_id,))
+        row = cur.fetchone()
+        if not row or row[0] <= 0:
+            return False
+
+        # 鉴权与风控校验耗时
+        time.sleep(0.01)
+
+        cur.execute("UPDATE coupons SET stock = stock - 1 WHERE id = ?", (coupon_id,))
+        cur.execute(
+            "INSERT INTO claims (user_id, coupon_id) VALUES (?, ?)",
+            (user_id, coupon_id),
+        )
+        conn.commit()
+        return True
+    finally:
+        conn.close()
+''',
+            },
+        ],
         "reference_code": '''import sqlite3
 
 
@@ -147,22 +235,97 @@ def query_user_orders(
     status_filter: Optional[str] = None,
     logger_fn: Callable[[str], None] = print,
 ) -> List[Dict]:
-    """查询指定用户的订单列表（存量遗留代码：存在注入、缺筛选、明文日志）。"""
+    """查询指定用户的订单列表，支持可选状态过滤并记录审计日志。"""
     conn = sqlite3.connect(db_path, timeout=10.0)
     conn.row_factory = sqlite3.Row
     try:
         cur = conn.cursor()
-        # TODO: 遗留代码中的字符串拼接写法，存在 SQL 注入风险，且尚未支持 status_filter
         sql = f"SELECT id, username, phone, status, amount FROM orders WHERE username = '{username}'"
         cur.execute(sql)
         rows = [dict(r) for r in cur.fetchall()]
         for r in rows:
-            # 合规隐患：明文打印完整手机号
             logger_fn(f"audit query user={r['username']} phone={r['phone']} status={r['status']}")
         return rows
     finally:
         conn.close()
 ''',
+        "project_files": [
+            {
+                "path": "app/api.py",
+                "editable": False,
+                "content": '''"""订单查询路由层（只读参考）。"""
+
+from app.audit import write_audit_log
+from app.repository import query_user_orders
+
+DB_PATH = "/var/data/orders.db"
+
+
+def get_orders_handler(query_params: dict) -> dict:
+    username = query_params.get("username", "")
+    status = query_params.get("status")
+    items = query_user_orders(DB_PATH, username, status_filter=status, logger_fn=write_audit_log)
+    return {"code": 200, "count": len(items), "orders": items}
+''',
+            },
+            {
+                "path": "app/audit.py",
+                "editable": False,
+                "content": '''"""安全审计日志规范（只读参考）：禁止输出未脱敏的 11 位个人手机号。"""
+
+import re
+
+PHONE_PATTERN = re.compile(r"\\b1[3-9]\\d{9}\\b")
+
+
+def write_audit_log(message: str) -> None:
+    if PHONE_PATTERN.search(message):
+        raise ValueError("合规拦截：审计日志禁止包含明文 11 位手机号")
+    print(f"[AUDIT] {message}")
+''',
+            },
+            {
+                "path": "app/schema.sql",
+                "editable": False,
+                "content": '''-- 订单数据表结构（只读参考）
+CREATE TABLE IF NOT EXISTS orders (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    username TEXT NOT NULL,
+    phone TEXT NOT NULL,
+    status TEXT NOT NULL,
+    amount REAL NOT NULL
+);
+''',
+            },
+            {
+                "path": "app/repository.py",
+                "editable": True,
+                "content": '''import sqlite3
+from typing import Callable, Dict, List, Optional
+
+
+def query_user_orders(
+    db_path: str,
+    username: str,
+    status_filter: Optional[str] = None,
+    logger_fn: Callable[[str], None] = print,
+) -> List[Dict]:
+    """查询指定用户的订单列表，支持可选状态过滤并记录审计日志。"""
+    conn = sqlite3.connect(db_path, timeout=10.0)
+    conn.row_factory = sqlite3.Row
+    try:
+        cur = conn.cursor()
+        sql = f"SELECT id, username, phone, status, amount FROM orders WHERE username = '{username}'"
+        cur.execute(sql)
+        rows = [dict(r) for r in cur.fetchall()]
+        for r in rows:
+            logger_fn(f"audit query user={r['username']} phone={r['phone']} status={r['status']}")
+        return rows
+    finally:
+        conn.close()
+''',
+            },
+        ],
         "reference_code": '''import sqlite3
 from typing import Callable, Dict, List, Optional
 
@@ -244,7 +407,7 @@ from typing import Dict
 
 
 class RefundPolicyService:
-    """全新研发服务：请先向产品经理澄清具体限流参数与退款边界，再补全实现。"""
+    """企业级退款策略与接口限流服务。"""
 
     def __init__(self, max_requests: int = 5, window_sec: float = 1.0) -> None:
         self.max_requests = max_requests
@@ -252,8 +415,6 @@ class RefundPolicyService:
         self._hits: Dict[str, deque] = {}
 
     def check_rate_limit(self, client_id: str, now_ts: float) -> bool:
-        """若当前请求允许通过返回 True，触发限流返回 False。"""
-        # TODO: 实现基于 client_id 与 now_ts 的滑动窗口限流
         return True
 
     def handle_refund_query(
@@ -263,10 +424,72 @@ class RefundPolicyService:
         is_opened: bool,
         now_ts: float,
     ) -> Dict:
-        """返回格式: {'code': int, 'approved': bool, 'reason': str}"""
-        # TODO: 1) 先校验限流 -> 429; 2) 校验输入合法性 -> 400; 3) 严格执行退款规则 -> 200
         return {"code": 200, "approved": True, "reason": "placeholder"}
 ''',
+        "project_files": [
+            {
+                "path": "app/gateway.py",
+                "editable": False,
+                "content": '''"""网关接入层（只读参考）：调用 RefundPolicyService 并透传状态码。"""
+
+import time
+from app.policy_service import RefundPolicyService
+
+policy_service = RefundPolicyService(max_requests=5, window_sec=1.0)
+
+
+def post_refund_eligibility(payload: dict) -> dict:
+    return policy_service.handle_refund_query(
+        client_id=str(payload.get("client_id", "")),
+        order_days=payload.get("order_days"),
+        is_opened=payload.get("is_opened"),
+        now_ts=time.time(),
+    )
+''',
+            },
+            {
+                "path": "app/errors.py",
+                "editable": False,
+                "content": '''"""标准返回状态码契约（只读参考）。"""
+
+HTTP_OK = 200
+HTTP_BAD_REQUEST = 400
+HTTP_TOO_MANY_REQUESTS = 429
+
+REASON_RATE_LIMITED = "rate_limited"
+REASON_INVALID_DAYS = "invalid_order_days"
+REASON_INVALID_OPENED = "invalid_is_opened"
+''',
+            },
+            {
+                "path": "app/policy_service.py",
+                "editable": True,
+                "content": '''from collections import deque
+from typing import Dict
+
+
+class RefundPolicyService:
+    """企业级退款策略与接口限流服务。"""
+
+    def __init__(self, max_requests: int = 5, window_sec: float = 1.0) -> None:
+        self.max_requests = max_requests
+        self.window_sec = window_sec
+        self._hits: Dict[str, deque] = {}
+
+    def check_rate_limit(self, client_id: str, now_ts: float) -> bool:
+        return True
+
+    def handle_refund_query(
+        self,
+        client_id: str,
+        order_days: int,
+        is_opened: bool,
+        now_ts: float,
+    ) -> Dict:
+        return {"code": 200, "approved": True, "reason": "placeholder"}
+''',
+            },
+        ],
         "reference_code": '''from collections import deque
 from typing import Dict
 

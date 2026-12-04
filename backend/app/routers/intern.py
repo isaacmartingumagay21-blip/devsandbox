@@ -58,6 +58,7 @@ def list_labs() -> Dict:
                 "brief": lab["brief"],
                 "incident_logs": lab["incident_logs"],
                 "starter_code": lab["starter_code"],
+                "project_files": lab.get("project_files", []),
                 "reference_code": lab["reference_code"],
             }
         )
@@ -154,6 +155,7 @@ def _serialize_session(bundle: Dict) -> Dict:
         "brief": row["custom_brief"] or lab["brief"],
         "incident_logs": lab["incident_logs"],
         "starter_code": lab["starter_code"],
+        "project_files": lab.get("project_files", []),
         "reference_code": lab["reference_code"] if row["mode"] == "training" else None,
         "current_code": row["current_code"],
         "messages": json.loads(row["messages_json"] or "[]"),

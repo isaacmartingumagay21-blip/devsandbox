@@ -9,8 +9,10 @@ import {
   Clock,
   Code2,
   Cpu,
+  FileCode,
   FileText,
   Flame,
+  FolderTree,
   HelpCircle,
   KeyRound,
   Lock,
@@ -127,6 +129,7 @@ export default function InternWorkbench({
 
   // Coding & Verification state
   const [code, setCode] = useState("");
+  const [activeFilePath, setActiveFilePath] = useState("");
   const [chatInput, setChatInput] = useState("");
   const [loadingSubmit, setLoadingSubmit] = useState(false);
   const [loadingChat, setLoadingChat] = useState(false);
@@ -247,6 +250,9 @@ export default function InternWorkbench({
   const hydrateSession = (data, enterStage = true) => {
     setSession(data);
     setCode(data.current_code || "");
+    const files = data.project_files || [];
+    const editableFile = files.find((f) => f.editable) || files[0];
+    setActiveFilePath(editableFile?.path || "candidate.py");
     setInternName(data.intern_name || currentUser?.display_name || "李同学");
     onSelectTaskId?.(data.task_id);
     setQaStarted(false);
@@ -633,14 +639,14 @@ export default function InternWorkbench({
             <div className="mt-4 rounded-xl bg-slate-50 p-3 text-xs text-slate-600">
               预置演示口令参考：<code className="font-mono font-bold text-slate-800">HOTFIX-101</code>（故障排查）、{" "}
               <code className="font-mono font-bold text-slate-800">SEC-202</code>（增量开发）、{" "}
-              <code className="font-mono font-bold text-slate-800">API-303</code>（考核闭卷）
+              <code className="font-mono font-bold text-slate-800">API-303</code>（重构构建）
             </div>
           </section>
 
           {/* Dedicated 2: Built-in Practice Labs */}
           <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm lg:col-span-7">
             <div className="flex items-center justify-between gap-2">
-              <div className="inline-flex items-center gap-1.5 rounded-full bg-indigo-50 px-2.5 py-1 text-xs font-bold text-indigo-700">
+              <div className="inline-flex items-center gap-1.5 rounded-full bg-slate-100 px-2.5 py-1 text-xs font-bold text-slate-800">
                 <BookOpen className="h-3.5 w-3.5" />
                 入口 2 · 平台内置实训靶场
               </div>
@@ -880,8 +886,8 @@ export default function InternWorkbench({
                 onClick={() => setActiveStageIdx(idx)}
                 className={`flex flex-1 items-center justify-between gap-2 rounded-xl border px-3 py-2.5 text-left transition ${
                   isCurrent
-                    ? "border-indigo-500 bg-indigo-50/80 ring-1 ring-indigo-500"
-                    : "border-slate-200 bg-slate-50/60 hover:border-indigo-200 hover:bg-white"
+                    ? "border-slate-900 bg-slate-50 ring-1 ring-slate-900"
+                    : "border-slate-200 bg-white hover:border-slate-300"
                 }`}
               >
                 <div className="min-w-0">
@@ -889,7 +895,7 @@ export default function InternWorkbench({
                     <span
                       className={`inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-[11px] ${
                         isCurrent
-                          ? "bg-indigo-600 text-white"
+                          ? "bg-slate-900 text-white"
                           : earned !== null
                           ? "bg-emerald-600 text-white"
                           : "bg-slate-200 text-slate-600"
@@ -1118,127 +1124,224 @@ export default function InternWorkbench({
         </div>
       )}
 
-      {/* ==================== FOCUSED PAGE 2: CODING WORKSPACE ==================== */}
-      {currentStageKind === "coding" && (
-        <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
-          <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-            <div className="flex items-center gap-2">
-              <Code2 className="h-4 w-4 text-indigo-600" />
-              <h3 className="text-sm font-extrabold text-slate-900">
-                {currentStageName} · 候选代码工作区 (
-                <code className="rounded bg-slate-100 px-1.5 py-0.5 font-mono text-xs text-indigo-700">
-                  candidate.py
-                </code>
-                )
-              </h3>
-              <span className="rounded-full bg-indigo-50 px-2.5 py-0.5 text-xs font-bold text-indigo-700">
-                权重 {currentStageWeight}%
-              </span>
-              <span className="text-[11px] text-slate-400">长行可横向滚动</span>
-              {pasteCount > 0 && (
-                <span className="rounded bg-amber-100 px-2 py-0.5 text-xs font-semibold text-amber-800">
-                  粘贴监测：{pasteCount} 次
-                </span>
-              )}
-            </div>
+      {/* ==================== FOCUSED PAGE 2: CODING WORKSPACE WITH MULTI-FILE TREE ==================== */}
+      {currentStageKind === "coding" && (() => {
+        const projectFiles = session.project_files || [];
+        const activeFile =
+          projectFiles.find((f) => f.path === activeFilePath) ||
+          projectFiles.find((f) => f.editable) ||
+          null;
+        const isReadOnlyFile = Boolean(activeFile && !activeFile.editable);
+        const editableFile = projectFiles.find((f) => f.editable);
+        const viewContent = isReadOnlyFile ? activeFile.content || "" : code;
+        const viewLines = Math.max(1, viewContent.split("\n").length);
+        const activeFileNumbers = isReadOnlyFile
+          ? Array.from({ length: viewLines }, (_, i) => `L${String(i + 1).padStart(3, "0")}`)
+          : lineNumbers;
 
-            <div className="flex flex-wrap items-center gap-1.5">
-              {session.mode === "training" ? (
-                [1, 2, 3].map((lv) => (
-                  <button
-                    key={lv}
-                    type="button"
-                    onClick={() => handleHint(lv)}
-                    disabled={loadingHint}
-                    className="inline-flex items-center gap-1 rounded-lg border border-indigo-200 bg-indigo-50 px-2.5 py-1 text-xs font-semibold text-indigo-700 hover:bg-indigo-100"
-                  >
-                    <HelpCircle className="h-3.5 w-3.5" />
-                    提示 Lv{lv}
-                  </button>
-                ))
-              ) : (
-                <span className="inline-flex items-center gap-1 rounded-lg bg-rose-50 px-2.5 py-1 text-xs font-medium text-rose-700">
-                  <Lock className="h-3.5 w-3.5" /> 考核闭卷锁提示
+        return (
+          <div className="rounded-xl border border-slate-200 bg-white p-5">
+            <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <Code2 className="h-4 w-4 text-slate-700" />
+                <h3 className="text-sm font-bold text-slate-900">
+                  {currentStageName} · 项目工作区 (
+                  <code className="rounded bg-slate-100 px-1.5 py-0.5 font-mono text-xs text-slate-800">
+                    {activeFile?.path || "candidate.py"}
+                  </code>
+                  )
+                </h3>
+                <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-xs font-semibold text-slate-700">
+                  权重 {currentStageWeight}%
                 </span>
-              )}
-              <button
-                type="button"
-                onClick={() => setCode(session.starter_code || "")}
-                className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50"
-              >
-                <RotateCcw className="h-3.5 w-3.5" />
-                恢复初版
-              </button>
-              {session.mode === "training" && session.reference_code && (
+                <span className="text-[11px] text-slate-400">长行可横向滚动</span>
+                {pasteCount > 0 && (
+                  <span className="rounded bg-amber-100 px-2 py-0.5 text-xs font-semibold text-amber-800">
+                    粘贴监测：{pasteCount} 次
+                  </span>
+                )}
+              </div>
+
+              <div className="flex flex-wrap items-center gap-1.5">
+                {session.mode === "training" ? (
+                  [1, 2, 3].map((lv) => (
+                    <button
+                      key={lv}
+                      type="button"
+                      onClick={() => handleHint(lv)}
+                      disabled={loadingHint}
+                      className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-100"
+                    >
+                      <HelpCircle className="h-3.5 w-3.5" />
+                      提示 Lv{lv}
+                    </button>
+                  ))
+                ) : (
+                  <span className="inline-flex items-center gap-1 rounded-lg bg-rose-50 px-2.5 py-1 text-xs font-medium text-rose-700">
+                    <Lock className="h-3.5 w-3.5" /> 考核闭卷锁提示
+                  </span>
+                )}
                 <button
                   type="button"
-                  onClick={() => setCode(session.reference_code)}
-                  className="rounded-lg border border-indigo-200 bg-indigo-50 px-2.5 py-1 text-xs font-semibold text-indigo-700 hover:bg-indigo-100"
+                  onClick={() => {
+                    setCode(session.starter_code || "");
+                    if (editableFile) setActiveFilePath(editableFile.path);
+                  }}
+                  className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50"
                 >
-                  填入参考修复(训练态)
+                  <RotateCcw className="h-3.5 w-3.5" />
+                  恢复初版
                 </button>
+                {session.mode === "training" && session.reference_code && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setCode(session.reference_code);
+                      if (editableFile) setActiveFilePath(editableFile.path);
+                    }}
+                    className="rounded-lg border border-slate-300 bg-slate-900 px-2.5 py-1 text-xs font-semibold text-white hover:bg-slate-800"
+                  >
+                    填入参考实现
+                  </button>
+                )}
+              </div>
+            </div>
+
+            {latestMentorHint && (
+              <div className="mb-3 rounded-lg border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-xs leading-relaxed text-slate-800">
+                <strong className="mr-1.5">{latestMentorHint.speaker}：</strong>
+                {renderInlineCode(latestMentorHint.content)}
+              </div>
+            )}
+
+            {/* Multi-File Project Tree + Editor Split */}
+            <div className="flex flex-col overflow-hidden rounded-xl border border-slate-300 md:flex-row">
+              {projectFiles.length > 0 && (
+                <aside className="w-full shrink-0 border-b border-slate-200 bg-slate-50 p-2.5 md:w-52 md:border-b-0 md:border-r">
+                  <div className="mb-2 flex items-center gap-1.5 px-1.5 text-[11px] font-bold uppercase tracking-wider text-slate-500">
+                    <FolderTree className="h-3.5 w-3.5" />
+                    项目目录结构
+                  </div>
+                  <div className="space-y-1">
+                    {projectFiles.map((pf) => {
+                      const isSel = (activeFile?.path || "") === pf.path;
+                      return (
+                        <button
+                          key={pf.path}
+                          type="button"
+                          onClick={() => setActiveFilePath(pf.path)}
+                          className={`flex w-full items-center justify-between gap-1.5 rounded-lg px-2 py-1.5 text-left font-mono text-xs transition ${
+                            isSel
+                              ? "bg-slate-900 font-semibold text-white"
+                              : "text-slate-700 hover:bg-slate-200/70"
+                          }`}
+                        >
+                          <span className="flex min-w-0 items-center gap-1.5 truncate">
+                            <FileCode className="h-3.5 w-3.5 shrink-0 opacity-80" />
+                            <span className="truncate">{pf.path}</span>
+                          </span>
+                          <span
+                            className={`shrink-0 rounded px-1 py-0.5 text-[10px] ${
+                              pf.editable
+                                ? isSel
+                                  ? "bg-emerald-500/20 text-emerald-300"
+                                  : "bg-emerald-100 text-emerald-800"
+                                : isSel
+                                ? "bg-slate-700 text-slate-300"
+                                : "bg-slate-200 text-slate-500"
+                            }`}
+                          >
+                            {pf.editable ? "可编辑" : "只读"}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </aside>
               )}
-            </div>
-          </div>
 
-          {latestMentorHint && (
-            <div className="mb-3 rounded-xl border border-indigo-200 bg-indigo-50/60 px-3.5 py-2.5 text-xs leading-relaxed text-indigo-950">
-              <strong className="mr-1.5">{latestMentorHint.speaker}：</strong>
-              {renderInlineCode(latestMentorHint.content)}
-            </div>
-          )}
+              <div className="flex flex-1 flex-col bg-slate-950">
+                {isReadOnlyFile && (
+                  <div className="flex items-center justify-between border-b border-slate-800 bg-slate-900 px-3 py-1.5 text-xs text-slate-300">
+                    <span>当前为只读架构上下文文件（请通过左侧切换至可编辑业务文件修改实现）</span>
+                    {editableFile && (
+                      <button
+                        type="button"
+                        onClick={() => setActiveFilePath(editableFile.path)}
+                        className="rounded bg-slate-700 px-2 py-0.5 text-[11px] font-semibold text-white hover:bg-slate-600"
+                      >
+                        回到 {editableFile.path}
+                      </button>
+                    )}
+                  </div>
+                )}
 
-          {/* Scroll-synced Line-Numbered Code Editor */}
-          <div className="flex h-[440px] overflow-hidden rounded-xl border border-slate-300 bg-slate-950 font-mono text-[13px]">
-            <div
-              ref={gutterRef}
-              className="select-none overflow-hidden border-r border-slate-800 bg-slate-900 px-3 py-3 text-right leading-6 text-slate-500"
-            >
-              {lineNumbers.map((ln) => (
-                <div key={ln} className="h-6 leading-6">
-                  {ln}
+                <div className="flex h-[420px] overflow-hidden font-mono text-[13px]">
+                  <div
+                    ref={gutterRef}
+                    className="select-none overflow-hidden border-r border-slate-800 bg-slate-900 px-3 py-3 text-right leading-6 text-slate-500"
+                  >
+                    {activeFileNumbers.map((ln) => (
+                      <div key={ln} className="h-6 leading-6">
+                        {ln}
+                      </div>
+                    ))}
+                  </div>
+                  {isReadOnlyFile ? (
+                    <pre
+                      onScroll={(e) => {
+                        if (gutterRef.current) {
+                          gutterRef.current.scrollTop = e.target.scrollTop;
+                        }
+                      }}
+                      className="w-full overflow-auto whitespace-pre bg-transparent p-3 leading-6 text-slate-300"
+                    >
+                      {viewContent}
+                    </pre>
+                  ) : (
+                    <textarea
+                      value={code}
+                      wrap="off"
+                      onChange={(e) => setCode(e.target.value)}
+                      onScroll={(e) => {
+                        if (gutterRef.current) {
+                          gutterRef.current.scrollTop = e.target.scrollTop;
+                        }
+                      }}
+                      onPaste={() => setPasteCount((c) => c + 1)}
+                      spellCheck={false}
+                      className="w-full resize-none overflow-auto whitespace-pre bg-transparent p-3 leading-6 text-slate-100 focus:outline-none"
+                    />
+                  )}
                 </div>
-              ))}
+              </div>
             </div>
-            <textarea
-              value={code}
-              wrap="off"
-              onChange={(e) => setCode(e.target.value)}
-              onScroll={(e) => {
-                if (gutterRef.current) {
-                  gutterRef.current.scrollTop = e.target.scrollTop;
-                }
-              }}
-              onPaste={() => setPasteCount((c) => c + 1)}
-              spellCheck={false}
-              className="w-full resize-none overflow-auto whitespace-pre bg-transparent p-3 leading-6 text-slate-100 focus:outline-none"
-            />
-          </div>
 
-          <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
-            <span className="text-xs text-slate-500">{session.isolation_label}</span>
-            <button
-              type="button"
-              onClick={handleSubmitCode}
-              disabled={loadingSubmit}
-              className="inline-flex shrink-0 items-center gap-1.5 rounded-xl bg-indigo-600 px-5 py-2.5 text-sm font-bold text-white shadow-sm hover:bg-indigo-700 disabled:opacity-60"
-            >
-              <Play className="h-4 w-4" />
-              {loadingSubmit
-                ? `多智能体评审中（已耗时 ${elapsedSubmitSec}s）...`
-                : "一键提交验证并进入压测报告 →"}
-            </button>
-          </div>
-
-          {loadingSubmit && (
-            <div className="mt-3 rounded-xl border border-indigo-200 bg-indigo-50/80 px-3.5 py-2.5 text-xs leading-relaxed text-indigo-900">
-              正在依次执行：<strong>0 词元前置门禁</strong> →{" "}
-              <strong>隔离沙盒压测</strong> → <strong>3 位专员 Agent 并行取证</strong> →{" "}
-              <strong>总审仲裁汇总</strong>（真实推理约需 15–30 秒，已耗时 {elapsedSubmitSec}s）
+            <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
+              <span className="text-xs text-slate-500">{session.isolation_label}</span>
+              <button
+                type="button"
+                onClick={handleSubmitCode}
+                disabled={loadingSubmit}
+                className="inline-flex shrink-0 items-center gap-1.5 rounded-lg bg-slate-900 px-5 py-2.5 text-sm font-bold text-white hover:bg-slate-800 disabled:opacity-60"
+              >
+                <Play className="h-4 w-4" />
+                {loadingSubmit
+                  ? `多智能体评审中（已耗时 ${elapsedSubmitSec}s）...`
+                  : "提交验证并进入压测报告 →"}
+              </button>
             </div>
-          )}
-        </div>
-      )}
+
+            {loadingSubmit && (
+              <div className="mt-3 rounded-lg border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-xs leading-relaxed text-slate-700">
+                正在依次执行：<strong>0 词元前置门禁</strong> →{" "}
+                <strong>隔离沙盒压测</strong> → <strong>3 位专员 Agent 并行取证</strong> →{" "}
+                <strong>总审仲裁汇总</strong>（真实推理约需 15–30 秒，已耗时 {elapsedSubmitSec}s）
+              </div>
+            )}
+          </div>
+        );
+      })()}
 
       {/* ==================== FOCUSED PAGE 3: ISOLATED TEST & REVIEW REPORT ==================== */}
       {currentStageKind === "testing" && (
