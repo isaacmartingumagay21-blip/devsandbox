@@ -792,6 +792,65 @@ def build() -> None:
   本参赛作品《职境工坊（DevSandbox）》全部核心架构、多智能体编排引擎、三大靶场隔离压测脚本、前后端代码及实验评测脚本均由参赛选手独立原创完成，未侵犯任何第三方知识产权、肖像权或隐私权；系统内置的行业规范与靶场样例均基于公开 OWASP/CWE 标准及脱敏构造数据，不含任何国家秘密、商业秘密或真实个人敏感隐私数据。
 </p>
 
+<!-- ==================== 6. 使用指南 ==================== -->
+<div class="page-break"></div>
+<h2>六、 使用指南（面向企业主管、实习生与评委的 5 分钟体验路径）</h2>
+
+<h3>6.1 一句话理解：一场“线上入职考试 + 主管验收”</h3>
+<p>企业主管不必再一对一带教，只需发布一个任务并发出<strong>考核口令</strong>；实习生凭口令进入真实工单，在系统里完成排查、编码、压测与答辩；最后由主管花 3 分钟看证据并签字决定是否放行。</p>
+<div class="grid-3" style="grid-template-columns: 1fr 1fr 1fr 1fr;">
+  <div class="card"><div class="card-title">① 主管发布任务</div><span class="muted">选行业预设，自动配好权重与“一票否决红线”</span></div>
+  <div class="card"><div class="card-title">② 获得考核口令</div><span class="muted">如 <code>HOTFIX-101</code>，发给实习生即可</span></div>
+  <div class="card"><div class="card-title">③ 实习生凭口令实战</div><span class="muted">读工单、问需求、改代码、真压测、限时追问</span></div>
+  <div class="card"><div class="card-title">④ 主管 3 分钟终审</div><span class="muted">看得分、压测、追问原件，点“准予交付”或“退回”</span></div>
+</div>
+
+<h3>6.2 评委 5 分钟体验路径（使用预置账号，无需任何配置）</h3>
+<table>
+  <thead>
+    <tr><th style="width:6%;">步骤</th><th style="width:20%;">角色 / 账号</th><th style="width:44%;">操作</th><th style="width:30%;">预期看到</th></tr>
+  </thead>
+  <tbody>
+    <tr><td class="num">1</td><td>打开演示地址</td><td>浏览器访问 <code>https://devsandbox.onrender.com</code>。免费云实例闲置后首次访问需等待约 30–50 秒唤醒。</td><td>登录页，含两个一键填入的体验账号</td></tr>
+    <tr><td class="num">2</td><td>企业主管<br/><code>enterprise / 123456</code></td><td>进入“发布任务”，点选一套行业预设基线，查看自动配置的阶段权重与红线，发布任务。也可直接使用预置口令 <code>HOTFIX-101</code>。</td><td>生成带考核口令的任务</td></tr>
+    <tr><td class="num">3</td><td>实习生<br/><code>student / 123456</code></td><td>退出后以学生账号登录，在输入框填入口令（如 <code>HOTFIX-101</code>），点击「凭口令入场」。</td><td>进入工单，显示故障日志与流水线进度</td></tr>
+    <tr><td class="num">4</td><td>实习生</td><td>阅读故障日志，可在对话栏向“产品经理 Agent”追问需求细节；训练模式下可使用 3 级渐进提示。</td><td>Agent 按真实工作口吻澄清需求</td></tr>
+    <tr><td class="num">5</td><td>实习生</td><td>修改代码后点击「一键提交验证与评审」。</td><td>0 词元门禁拦截基础问题；真实 30 并发压测；3 位专员 Agent 并行取证、总审仲裁；给出“第几行有什么问题”</td></tr>
+    <tr><td class="num">6</td><td>实习生</td><td>按缺陷清单修复后再次提交，直到压测通过且红线清零。</td><td>得分上升、分差可见</td></tr>
+    <tr><td class="num">7</td><td>实习生</td><td>压测通过后点击「进入靶向追问」，回答 2 道绑定本人代码行号的限时追问，再点「提交终审答辩并生成能力凭证」。</td><td>能力雷达图、SHA-256 存证指纹与能力凭证</td></tr>
+    <tr><td class="num">8</td><td>企业主管</td><td>切回企业账号，进入“3 分钟主管终审抽查台”，选择该实习生，审阅后点击「验收通过 · 准予交付」或「退回定向补强」。</td><td>实习生端同步显示主管终审结论与评语</td></tr>
+  </tbody>
+</table>
+
+<h3>6.3 双方各自得到什么</h3>
+<div class="grid-2">
+  <div class="card">
+    <div class="card-title">🏢 企业主管 / HR</div>
+    <ul>
+      <li>15 秒完成发题，不用自己出题、批改与带教；</li>
+      <li>一屏查看得分、代码改动、真实压测日志与追问原件，判断依据透明；</li>
+      <li>红线（并发超卖、注入、泄露密钥等）一票否决，守住交付底线。</li>
+    </ul>
+  </div>
+  <div class="card">
+    <div class="card-title">🎓 学生 / 实习生</div>
+    <ul>
+      <li>在贴近真实企业的工单里练习排障、增量开发与重构构建；</li>
+      <li>每次提交即时得到行号级反馈，改错立刻看到分数变化；</li>
+      <li>通过追问后获得可导出的能力凭证，作为求职与转正的工程背书。</li>
+    </ul>
+  </div>
+</div>
+
+<h3>6.4 使用须知</h3>
+<div class="callout callout-info">
+  <ol style="margin:0; padding-left:18px;">
+    <li>系统默认运行在<strong>实时模式</strong>，每次评审会真实调用大模型，耗时通常数十秒，请耐心等待进度提示；</li>
+    <li>云端演示环境的数据在服务重启后会重置为预置账号与 3 个预置任务，不影响体验；</li>
+    <li>若遇网络受限，可在页面右上角切换到<strong>历史录制快照</strong>兜底视图，该视图会明确标注“非本次实时运行结果”。</li>
+  </ol>
+</div>
+
 </body>
 </html>
 """

@@ -9,6 +9,6 @@
   "contact_info": "【请填写手机号 / 邮箱】",
   "submission_date": "2026 年 12 月",
   "video_url": "【待填入：3 分钟实机演示视频链接（B站 / 百度网盘 / 腾讯微云，请确保外网免密或附提取码）】",
-  "repo_url": "【待填入：项目源码仓库或附件网盘链接（GitHub / Gitee，注意勿含 .env 密钥）】",
-  "online_demo_url": "本地/内网实机演示（支持 http://localhost:5173 一键复现；预置 student/123456 与 enterprise/123456 双端体验账号）"
+  "repo_url": "https://github.com/isaacmartingumagay21-blip/devsandbox",
+  "online_demo_url": "https://devsandbox.onrender.com（预置 student/123456 与 enterprise/123456 双端体验账号；免费云实例闲置后首次访问约需等待 30-50 秒唤醒）"
 }
