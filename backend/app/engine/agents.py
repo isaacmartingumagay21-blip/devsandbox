@@ -1,0 +1,510 @@
+"""Multi-Agent orchestration with byte-for-byte static Prefix Caching and line-numbered diff slicing."""
+
+import difflib
+import json
+import re
+from typing import Dict, List, Optional
+
+from app.database import db_session
+from app.engine.llm_router import call_chat_json, call_reasoner
+from app.engine.scoring import clamp_score
+from app.engine.specialist_agents import run_multi_agent_review
+
+
+def build_static_norm_prefix() -> str:
+    """Build a deterministic, 100% static system prompt prefix from enterprise_norms (sorted by code)."""
+    with db_session() as conn:
+        rows = conn.execute(
+            "SELECT code, title, category, severity, content FROM enterprise_norms ORDER BY code ASC"
+        ).fetchall()
+
+    lines = [
+        "你是【职境工坊 DevSandbox】企业研发实训与交付验收多智能体系统，必须严格遵循以下企业工程与安全规范。",
+        "所有输出均须使用客观、简洁、可验证的工程语言，并在需要结构化返回时严格输出合法 json 对象。",
+        "=== 企业研发规范知识库（权威基线）===",
+    ]
+    for r in rows:
+        tag = "红线一票否决" if r["severity"] == "redline" else "常规工程规范"
+        lines.append(f"- [{r['code']}] ({tag} · {r['category']}) {r['title']}：{r['content']}")
+    lines.append("=== 规范知识库结束 ===")
+    return "\n".join(lines)
+
+
+def add_line_numbers(code: str) -> str:
+    return "\n".join(f"L{idx:03d}: {line}" for idx, line in enumerate(code.splitlines(), start=1))
+
+
+def compute_unified_diff(starter_code: str, current_code: str) -> str:
+    diff_lines = list(
+        difflib.unified_diff(
+            starter_code.splitlines(),
+            current_code.splitlines(),
+            fromfile="starter.py",
+            tofile="submission.py",
+            lineterm="",
+        )
+    )
+    return "\n".join(diff_lines) if diff_lines else "(代码尚未相对初始版本产生变更)"
+
+
+def _validate_line_no(line_no: int, total_lines: int) -> int:
+    try:
+        val = int(line_no)
+    except (TypeError, ValueError):
+        return 1
+    return max(1, min(max(1, total_lines), val))
+
+
+def pm_chat_reply(
+    session_id: str,
+    lab: Dict,
+    user_message: str,
+    chat_history: List[Dict],
+    budget_cny: float,
+    turn_count: int,
+) -> Dict:
+    """Product Manager / Mentor Agent using deepseek-chat JSON mode."""
+    static_prefix = build_static_norm_prefix()
+    hidden_reqs = "\n".join(f"- {item}" for item in lab.get("hidden_requirements", []))
+    recent_turns = "\n".join(
+        f"{m['role']}: {m['content']}" for m in chat_history[-6:]
+    )
+    prompt = (
+        f"当前任务：{lab['title']}（状态：{lab['state_label']}）。\n"
+        f"需求背景：{lab['brief']}\n"
+        f"隐藏关键边界契约（仅当实习生主动追问对应问题时才清晰解答）：\n{hidden_reqs}\n"
+        f"近期对话：\n{recent_turns}\n"
+        f"实习生最新提问：{user_message}\n\n"
+        "请你作为【产品经理/研发导师 Agent】回复，并判断是否需要在本轮注入突发变更事件（建议在第2轮左右注入）。\n"
+        "请严格返回如下 json 格式：\n"
+        "{\n"
+        '  "reply": "清晰、口语化、有工程指导意义的答复",\n'
+        '  "clarified_points": ["实习生本轮主动问清的关键边界点（可为空数组）"],\n'
+        '  "inject_incident": false,\n'
+        '  "suggested_step_advance": false\n'
+        "}"
+    )
+
+    res = call_chat_json(static_prefix, prompt, "产品经理 Agent", session_id, budget_cny)
+    if res["ok"] and isinstance(res["data"], dict):
+        data = res["data"]
+        inject = bool(data.get("inject_incident", False)) or (turn_count == 2)
+        return {
+            "reply": str(data.get("reply", "请结合报错日志和边界条件继续推进。")),
+            "clarified_points": list(data.get("clarified_points", [])),
+            "incident_message": lab.get("pm_incident_event") if inject else None,
+            "offline_fallback": False,
+            "budget_exceeded": False,
+            "usage": res.get("usage"),
+        }
+
+    # Graceful offline deterministic fallback
+    msg_lower = user_message.lower()
+    bullets = []
+    if any(k in msg_lower for k in ["并发", "超卖", "锁", "库存", "事务"]):
+        bullets.append("并发扣减必须保证检查与扣减原子执行（如 `BEGIN IMMEDIATE` + `WHERE stock > 0`），避免竞争超时。")
+    if any(k in msg_lower for k in ["注入", "sql", "脱敏", "手机", "日志", "filter", "筛选"]):
+        bullets.append("SQL 必须全部使用 `?` 参数化占位符；日志中手机号必须脱敏为 `138****5678`。")
+    if any(k in msg_lower for k in ["限流", "窗口", "退款", "天数", "负数", "边界", "异常"]):
+        bullets.append("限流阈值为同一 `client_id` 每 1.0 秒最多 5 次（超限返回 code=429）；退款仅限 0~7 天且未拆封，非法参数返回 code=400。")
+    if not bullets:
+        bullets = lab.get("hidden_requirements", [])[:2]
+
+    fallback_reply = (
+        "[离线演示降级模式 · 未配置实时 DeepSeek Key]\n"
+        "产品经理答复：\n" + "\n".join(f"• {b}" for b in bullets)
+    )
+    return {
+        "reply": fallback_reply,
+        "clarified_points": bullets,
+        "incident_message": lab.get("pm_incident_event") if turn_count >= 2 else None,
+        "offline_fallback": True,
+        "budget_exceeded": res.get("budget_exceeded", False),
+        "usage": None,
+    }
+
+
+def progressive_hint(
+    session_id: str,
+    lab: Dict,
+    current_code: str,
+    hint_level: int,
+    budget_cny: float,
+) -> Dict:
+    """3-level progressive hint in training mode only (Lv1 -> Lv2 -> Lv3)."""
+    level_desc = {
+        1: "Lv1 思路点拨：只指明问题方向和思维盲区，绝不直接贴代码。",
+        2: "Lv2 定位规范条款：指出应遵循的企业规范编号与关键改造位置。",
+        3: "Lv3 示范代码范式：给出关键语句的标准写法模板，帮助跨过卡点。",
+    }.get(hint_level, "Lv1 思路点拨")
+
+    static_prefix = build_static_norm_prefix()
+    numbered = add_line_numbers(current_code)
+    prompt = (
+        f"任务：{lab['title']}\n提示级别要求：{level_desc}\n"
+        f"实习生当前代码：\n{numbered}\n\n"
+        '请输出 json 格式：{"hint_title": "简短标题", "hint_content": "清晰易懂的提示内容", "related_rule": "规范编号"}'
+    )
+    res = call_chat_json(static_prefix, prompt, f"渐进引导 Agent (Lv{hint_level})", session_id, budget_cny)
+    if res["ok"] and isinstance(res["data"], dict):
+        d = res["data"]
+        return {
+            "level": hint_level,
+            "hint_title": str(d.get("hint_title", f"Lv{hint_level} 引导提示")),
+            "hint_content": str(d.get("hint_content", "")),
+            "related_rule": str(d.get("related_rule", "")),
+            "offline_fallback": False,
+        }
+
+    # Offline fallback hints per lab & level
+    offline_map = {
+        "lab_concurrency_hotfix": {
+            1: ("Lv1 思路点拨", "先查库存再 sleep 再 UPDATE 存在典型时间窗口竞态；想想怎么把“判断库存 > 0”和“减 1”合并成一条不可分割的数据库操作。", "CWE-362"),
+            2: ("Lv2 规范定位", "请依据 [CWE-362] 与 [ENG-01]：在连接 SQLite 时使用 `isolation_level=None` 并显式 `BEGIN IMMEDIATE`，同时将扣减条件收紧为 `WHERE id = ? AND stock > 0`。", "CWE-362"),
+            3: ("Lv3 示范范式", "关键范式：`cur.execute('BEGIN IMMEDIATE')` -> `cur.execute('UPDATE coupons SET stock = stock - 1 WHERE id = ? AND stock > 0', (coupon_id,))` -> `if cur.rowcount != 1: conn.execute('ROLLBACK'); return False`。", "CWE-362"),
+        },
+        "lab_sqli_redaction": {
+            1: ("Lv1 思路点拨", "这里有三个点需要同时看：SQL 字符串拼接危险、status_filter 参数还没用上、logger_fn 直接打印了原始手机号。", "CWE-89"),
+            2: ("Lv2 规范定位", "请依据 [CWE-89] 将 SQL 改为 `?` 参数化占位符；依据 [CWE-532] 对手机号做中间 4 位掩码脱敏后再打日志。", "CWE-532"),
+            3: ("Lv3 示范范式", "脱敏：`f'{phone[:3]}****{phone[-4:]}'`；查询：`cur.execute('... WHERE username = ? AND status = ?', (username, status_filter))`。", "CWE-89"),
+        },
+        "lab_ratelimit_api": {
+            1: ("Lv1 思路点拨", "用 `deque` 记录每个 `client_id` 的请求时间戳，先把过期时间滑出队列，再看队列长度是否达到 `max_requests`；退款要严防负数与已拆封放行。", "ENG-02"),
+            2: ("Lv2 规范定位", "请依据 [ENG-02] 在 `handle_refund_query` 入口先限流返回 429，再校验 `order_days >= 0`；依据 [ENG-03] 仅放行 `order_days <= 7 and not is_opened`。", "ENG-03"),
+            3: ("Lv3 示范范式", "滑动窗口：`cutoff = now_ts - self.window_sec; while bucket and bucket[0] <= cutoff: bucket.popleft()`，若 `len(bucket) >= self.max_requests` 返回 False。", "ENG-02"),
+        },
+    }
+    title, body, rule = offline_map.get(lab["id"], {}).get(
+        hint_level, ("引导提示", "请结合右侧缺陷卡片和企业规范逐行排查。", "ENG-01")
+    )
+    return {
+        "level": hint_level,
+        "hint_title": f"[离线演示降级模式] {title}",
+        "hint_content": body,
+        "related_rule": rule,
+        "offline_fallback": True,
+    }
+
+
+def architect_code_review(
+    session_id: str,
+    lab: Dict,
+    current_code: str,
+    diff_text: str,
+    sandbox_result: Dict,
+    chat_history: List[Dict],
+    redlines: List[str],
+    budget_cny: float,
+) -> Dict:
+    """True Multi-Agent Review:
+    3 permission-isolated parallel domain specialists (Function Calling / ReAct)
+    + 1 Arbiter Reflection Agent (cross-examination & false-positive filtering).
+    """
+    static_prefix = build_static_norm_prefix()
+    numbered_code = add_line_numbers(current_code)
+    return run_multi_agent_review(
+        session_id=session_id,
+        static_prefix=static_prefix,
+        lab=lab,
+        current_code=current_code,
+        numbered_code=numbered_code,
+        diff_text=diff_text,
+        sandbox_result=sandbox_result,
+        chat_history=chat_history,
+        redlines=redlines,
+        budget_cny=budget_cny,
+        offline_fallback_fn=lambda: _offline_fallback_review(lab, current_code, sandbox_result, chat_history),
+    )
+
+
+def _offline_fallback_review(
+    lab: Dict,
+    current_code: str,
+    sandbox_result: Dict,
+    chat_history: List[Dict],
+) -> Dict:
+    stages = lab["pipeline_stages"]
+    passed = bool(sandbox_result.get("passed", False))
+    detected = list(sandbox_result.get("detected_rule_codes", []))
+    lines = current_code.splitlines()
+    total_lines = max(1, len(lines))
+    intern_msgs = [m for m in chat_history if m.get("role") == "intern"]
+
+    def find_line(keywords: List[str], default: int = 1) -> int:
+        for i, ln in enumerate(lines, start=1):
+            if any(k in ln for k in keywords):
+                return i
+        return min(default, total_lines)
+
+    defects = []
+    personal_gaps = []
+    if not passed:
+        if "CWE-362" in detected:
+            defects.append(
+                {
+                    "line": find_line(["SELECT stock", "time.sleep", "UPDATE coupons"]),
+                    "severity": "redline",
+                    "rule_code": "CWE-362",
+                    "title": "先查后扣非原子更新导致高并发超卖",
+                    "plain_explanation": "并发压测已实测跌破 0 库存！多个线程同时查到有券后各自扣减，必须改为 BEGIN IMMEDIATE + WHERE stock > 0 原子更新。",
+                }
+            )
+            personal_gaps.append("并发竞争窗口意识不足：未识别读-判断-写三步分离在多线程下的资损风险。")
+        if "CWE-89" in detected:
+            defects.append(
+                {
+                    "line": find_line(["f\"SELECT", "WHERE username"]),
+                    "severity": "redline",
+                    "rule_code": "CWE-89",
+                    "title": "SQL 字符串拼接存在高危注入漏洞",
+                    "plain_explanation": "恶意输入 `' OR '1'='1` 可直接拖出全表所有客户订单，必须改用 `?` 参数化查询。",
+                }
+            )
+            personal_gaps.append("安全编码基本功不足：直接将用户输入拼入 SQL 模板。")
+        if "CWE-532" in detected:
+            defects.append(
+                {
+                    "line": find_line(["logger_fn", "phone"]),
+                    "severity": "redline",
+                    "rule_code": "CWE-532",
+                    "title": "日志明文输出用户 11 位手机号",
+                    "plain_explanation": "安全合规审计要求所有输出到日志的手机号必须掩码为 `138****5678`。",
+                }
+            )
+            personal_gaps.append("数据合规意识薄弱：忽略了日志侧的个人敏感信息脱敏。")
+        if "ENG-02" in detected or "ENG-03" in detected or "FUNC-FILTER" in detected:
+            defects.append(
+                {
+                    "line": find_line(["check_rate_limit", "handle_refund_query", "status_filter"]),
+                    "severity": "warning",
+                    "rule_code": detected[0],
+                    "title": "核心业务逻辑或限流/契约校验未达标",
+                    "plain_explanation": sandbox_result.get("stdout", "未通过自动化边界与契约测试。"),
+                }
+            )
+            personal_gaps.append("接口边界与需求对齐不够严谨，存在漏判或占位实现。")
+        if not defects:
+            defects.append(
+                {
+                    "line": 1,
+                    "severity": "warning",
+                    "rule_code": detected[0] if detected else "ENG-01",
+                    "title": "隔离测试未通过",
+                    "plain_explanation": sandbox_result.get("stdout", "运行测试失败。"),
+                }
+            )
+    else:
+        defects.append(
+            {
+                "line": max(1, min(total_lines, len(lines) - 2)),
+                "severity": "info",
+                "rule_code": "ENG-01",
+                "title": "核心功能与红线测试已全绿通过（可补充细粒度告警日志）",
+                "plain_explanation": "当前实现已满足压测与安全红线，建议进一步在异常分支区分具体错误类型以便线上排查。",
+            }
+        )
+        if len(intern_msgs) == 0:
+            personal_gaps.append("流程习惯建议：本次未与产品经理确认边界细节即直接编码，复杂项目建议先对齐契约。")
+        else:
+            personal_gaps.append("整体工程思路清晰，能在验证反馈下快速收敛修复。")
+
+    # Deterministic stage scores
+    stage_scores = {}
+    for idx, s in enumerate(stages):
+        if passed:
+            base = 88.0 if idx != 0 else (90.0 if len(intern_msgs) > 0 else 80.0)
+        else:
+            base = 72.0 if idx == 0 else (50.0 if idx in (1, 2) else 65.0)
+        stage_scores[s] = base
+
+    return {
+        "stage_scores": stage_scores,
+        "project_defects": defects,
+        "personal_gaps": personal_gaps,
+        "hit_norm_codes": sorted(set(detected or ["ENG-01"])),
+        "architect_summary": (
+            "[离线演示降级模式] "
+            + ("压测全绿且未命中高危红线，可进入防代写靶向追问环节。" if passed else "隔离压测暴露核心缺陷，请按右侧行级诊断逐项修复。")
+        ),
+        "reasoning_excerpt": "",
+        "offline_fallback": True,
+    }
+
+
+def generate_targeted_questions(
+    session_id: str,
+    lab: Dict,
+    current_code: str,
+    diff_text: str,
+    budget_cny: float,
+) -> Dict:
+    """Generate 2–3 line-bound anti-copypaste questions using deepseek-reasoner."""
+    static_prefix = build_static_norm_prefix()
+    numbered_code = add_line_numbers(current_code)
+    prompt = (
+        f"任务：{lab['title']}\n"
+        f"实习生最终提交代码 Diff：\n{diff_text}\n\n"
+        f"带行号代码：\n{numbered_code}\n\n"
+        "请生成 2 个【防 AI 无脑代写】的靶向追问问题，要求：\n"
+        "1. 每个问题必须明确引用代码中的具体行号（如 L008、L014）；\n"
+        "2. 追问实习生的设计取舍、潜在边缘故障或最小扩展方案，不能只背书；\n"
+        '3. 输出合法 json：{"questions": [{"id": "q1", "line_ref": "L008", "question": "..."}, ...]}'
+    )
+    res = call_reasoner(static_prefix, prompt, "靶向追问生成 Agent (Reasoner)", session_id, budget_cny)
+    if res["ok"] and res["content"]:
+        try:
+            # Extract JSON block if reasoner wrapped in markdown
+            raw = res["content"].strip()
+            match = re.search(r"\{.*\}", raw, re.DOTALL)
+            parsed = json.loads(match.group(0) if match else raw)
+            qs = parsed.get("questions", [])
+            if isinstance(qs, list) and len(qs) >= 2:
+                normalized = []
+                for idx, item in enumerate(qs[:3], start=1):
+                    if isinstance(item, dict) and item.get("question"):
+                        normalized.append(
+                            {
+                                "id": f"q{idx}",
+                                "line_ref": str(item.get("line_ref", "L001")),
+                                "question": str(item["question"]),
+                            }
+                        )
+                if len(normalized) >= 2:
+                    return {"questions": normalized, "offline_fallback": False}
+        except Exception:
+            pass
+
+    # Grounded fallback questions citing actual matching lines in intern code
+    lines = current_code.splitlines()
+
+    def locate(terms: List[str], fallback_idx: int = 1) -> str:
+        for i, ln in enumerate(lines, start=1):
+            if any(t in ln for t in terms):
+                return f"L{i:03d}"
+        return f"L{min(max(1, fallback_idx), max(1, len(lines))):03d}"
+
+    fallback_by_lab = {
+        "lab_concurrency_hotfix": [
+            {
+                "id": "q1",
+                "line_ref": locate(["BEGIN IMMEDIATE", "isolation_level", "UPDATE"]),
+                "question": f"你在 {locate(['BEGIN IMMEDIATE', 'isolation_level', 'UPDATE'])} 附近处理了并发写入逻辑，请说明如果换成普通默认事务（DEFERRED）而不显式抢占写锁，在 SQLite 高并发下会出现什么现象？",
+            },
+            {
+                "id": "q2",
+                "line_ref": locate(["rowcount", "WHERE", "stock > 0"]),
+                "question": f"结合 {locate(['rowcount', 'WHERE', 'stock > 0'])} 处的库存扣减判断：如果产品明天要求同一 user_id 只能领取 1 张券，如何在数据库约束和这段代码里做最小改动？",
+            },
+        ],
+        "lab_sqli_redaction": [
+            {
+                "id": "q1",
+                "line_ref": locate(["?", "execute"]),
+                "question": f"你在 {locate(['?', 'execute'])} 改用了参数化占位符 `?`，底层数据库驱动是如何借此彻底阻断 `' OR '1'='1` 注入生效的？",
+            },
+            {
+                "id": "q2",
+                "line_ref": locate(["****", "_mask_phone", "logger_fn"]),
+                "question": f"看 {locate(['****', '_mask_phone', 'logger_fn'])} 处的脱敏逻辑：如果传入的手机号不足 7 位或者为空字符串，你的实现会如何降级而不抛出切片异常？",
+            },
+        ],
+        "lab_ratelimit_api": [
+            {
+                "id": "q1",
+                "line_ref": locate(["deque", "popleft", "window_sec"]),
+                "question": f"你在 {locate(['deque', 'popleft', 'window_sec'])} 使用滑动窗口计数，如果线上同时涌入 100 万个不同的匿名 client_id，`_hits` 字典可能遇到什么内存风险？如何工程化优化？",
+            },
+            {
+                "id": "q2",
+                "line_ref": locate(["order_days", "is_opened", "400"]),
+                "question": f"参考 {locate(['order_days', 'is_opened', '400'])} 处的参数校验：为什么在 Python 里判断数字时还要额外警惕 `isinstance(True, int)` 为 True 这个坑？",
+            },
+        ],
+    }
+    return {
+        "questions": fallback_by_lab.get(lab["id"], fallback_by_lab["lab_concurrency_hotfix"]),
+        "offline_fallback": True,
+    }
+
+
+def evaluate_targeted_answers(
+    session_id: str,
+    lab: Dict,
+    questions: List[Dict],
+    answers: List[Dict],
+    paste_events_count: int,
+    budget_cny: float,
+) -> Dict:
+    """Evaluate intern understanding from targeted Q&A answers using deepseek-chat JSON mode."""
+    static_prefix = build_static_norm_prefix()
+    qa_pairs = []
+    for q in questions:
+        ans = next((a for a in answers if a.get("id") == q["id"]), {})
+        qa_pairs.append(
+            {
+                "id": q["id"],
+                "line_ref": q.get("line_ref", ""),
+                "question": q["question"],
+                "answer": ans.get("answer", ""),
+                "elapsed_sec": ans.get("elapsed_sec", 0),
+                "timed_out": ans.get("timed_out", False),
+            }
+        )
+
+    prompt = (
+        f"任务：{lab['title']}\n"
+        f"考核过程监测到粘贴事件次数：{paste_events_count}\n"
+        f"实习生靶向追问作答记录：\n{json.dumps(qa_pairs, ensure_ascii=False, indent=2)}\n\n"
+        "请评估实习生是否真正理解自己提交的代码原理（而非外部 AI 代写后直接照抄）：\n"
+        '请输出合法 json：{"understanding_score": 0到100整数, "verdict": "深入理解 | 基本掌握 | 疑似敷衍或概念模糊", "feedback": "简短客观评价", "item_scores": [{"id": "q1", "score": 85, "comment": "..."}]}'
+    )
+    res = call_chat_json(static_prefix, prompt, "追问核验裁判 Agent (Chat-JSON)", session_id, budget_cny)
+    if res["ok"] and isinstance(res["data"], dict):
+        d = res["data"]
+        score = clamp_score(d.get("understanding_score", 75))
+        return {
+            "understanding_score": score,
+            "verdict": str(d.get("verdict", "基本掌握")),
+            "feedback": str(d.get("feedback", "")),
+            "item_scores": d.get("item_scores", []),
+            "paste_events_count": paste_events_count,
+            "qa_pairs": qa_pairs,
+            "offline_fallback": False,
+        }
+
+    # Offline heuristic evaluation based on answer length & domain keyword presence
+    item_scores = []
+    domain_keywords = {
+        "事务", "写锁", "原子", "并发", "索引", "唯一", "占位符", "参数", "语法树",
+        "脱敏", "空", "内存", "过期", "ttl", "lru", "bool", "布尔", "锁", "回滚",
+    }
+    total = 0.0
+    for pair in qa_pairs:
+        txt = (pair["answer"] or "").strip()
+        hits = sum(1 for kw in domain_keywords if kw in txt.lower())
+        if len(txt) < 8:
+            sc = 30.0
+            cmt = "作答过于简略，未能解释具体行号的实现取舍。"
+        elif hits >= 2 and len(txt) >= 20:
+            sc = 88.0
+            cmt = "能结合具体行号与工程机理作答，理解较扎实。"
+        else:
+            sc = 72.0
+            cmt = "回答切题，建议补充更具体的边界条件与异常处理机制。"
+        if pair.get("timed_out"):
+            sc = max(25.0, sc - 15.0)
+            cmt += "（本题作答超时）"
+        total += sc
+        item_scores.append({"id": pair["id"], "score": sc, "comment": cmt})
+
+    avg_score = round(total / max(1, len(qa_pairs)), 1)
+    verdict = "深入理解" if avg_score >= 82 else ("基本掌握" if avg_score >= 60 else "疑似敷衍或概念模糊")
+    return {
+        "understanding_score": avg_score,
+        "verdict": verdict,
+        "feedback": "[离线演示降级模式] 已结合行号引用相关性与核心机理关键词完成评估。",
+        "item_scores": item_scores,
+        "paste_events_count": paste_events_count,
+        "qa_pairs": qa_pairs,
+        "offline_fallback": True,
+    }

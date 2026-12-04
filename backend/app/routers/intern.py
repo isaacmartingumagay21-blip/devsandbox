@@ -1,0 +1,622 @@
+"""Intern workbench endpoints: labs, sessions, PM chat, progressive hints, submission & anti-copypaste Q&A."""
+
+import json
+from typing import Dict, Optional
+
+from fastapi import APIRouter, Depends, HTTPException
+
+from app.config import ISOLATION_LABEL
+from app.data.labs import GOLDEN_LABS, PROJECT_STATE_PIPELINES
+from app.database import db_session, new_id, utc_now_iso
+from app.engine.auth import get_current_user
+from app.engine.agents import (
+    architect_code_review,
+    compute_unified_diff,
+    evaluate_targeted_answers,
+    generate_targeted_questions,
+    pm_chat_reply,
+    progressive_hint,
+)
+from app.engine.llm_router import get_session_telemetry, record_token_ledger
+from app.engine.sandbox import run_isolated_harness
+from app.engine.scoring import (
+    compute_score_delta,
+    compute_weighted_score,
+    evaluate_delivery_gate,
+    generate_certificate_fingerprint,
+)
+from app.engine.zero_token_gate import run_zero_token_gate
+from app.schemas import (
+    ChatRequest,
+    HintRequest,
+    StartSessionRequest,
+    SubmitCodeRequest,
+    TargetedQASubmitRequest,
+)
+
+router = APIRouter(
+    prefix="/api/intern",
+    tags=["intern"],
+    dependencies=[Depends(get_current_user)],
+)
+
+
+@router.get("/labs")
+def list_labs() -> Dict:
+    labs_out = []
+    for lab in GOLDEN_LABS.values():
+        labs_out.append(
+            {
+                "id": lab["id"],
+                "title": lab["title"],
+                "project_state": lab["project_state"],
+                "state_label": lab["state_label"],
+                "pipeline_stages": lab["pipeline_stages"],
+                "default_weights": lab["default_weights"],
+                "brief": lab["brief"],
+                "incident_logs": lab["incident_logs"],
+                "starter_code": lab["starter_code"],
+                "reference_code": lab["reference_code"],
+            }
+        )
+    return {"labs": labs_out, "pipelines": PROJECT_STATE_PIPELINES}
+
+
+@router.get("/tasks/by-code/{invite_code}")
+def get_task_by_invite_code(invite_code: str) -> Dict:
+    code = invite_code.strip().upper()
+    if not code:
+        raise HTTPException(status_code=400, detail="请输入考核口令。")
+    with db_session() as conn:
+        row = conn.execute(
+            "SELECT * FROM tasks WHERE UPPER(invite_code) = ? ORDER BY created_at DESC LIMIT 1",
+            (code,),
+        ).fetchone()
+    if not row:
+        raise HTTPException(status_code=404, detail=f"未找到口令 `{code}` 对应的实训/考核任务，请核对后重试。")
+    item = dict(row)
+    item["weights"] = json.loads(item.pop("weights_json"))
+    item["redlines"] = json.loads(item.pop("redlines_json"))
+    lab = GOLDEN_LABS.get(item["lab_id"], {})
+    item["state_label"] = lab.get("state_label", item["project_state"])
+    item["pipeline_stages"] = lab.get("pipeline_stages", [])
+    return {"task": item}
+
+
+@router.get("/sessions")
+def list_my_sessions(current_user: Dict = Depends(get_current_user)) -> Dict:
+    with db_session() as conn:
+        rows = conn.execute(
+            """
+            SELECT s.id AS session_id, s.task_id, s.mode, s.status, s.latest_score,
+                   s.supervisor_decision, s.supervisor_note, s.updated_at,
+                   t.title AS task_title, t.invite_code
+            FROM sessions s
+            JOIN tasks t ON s.task_id = t.id
+            WHERE s.user_id = ?
+            ORDER BY s.updated_at DESC
+            """,
+            (current_user["id"],),
+        ).fetchall()
+    return {"sessions": [dict(r) for r in rows]}
+
+
+def _load_session_and_task(session_id: str, current_user: Optional[Dict] = None) -> Dict:
+    with db_session() as conn:
+        row = conn.execute(
+            """
+            SELECT s.*, t.title AS task_title, t.lab_id, t.project_state, t.custom_brief,
+                   t.weights_json, t.redlines_json, t.budget_cny, t.pass_score, t.invite_code
+            FROM sessions s
+            JOIN tasks t ON s.task_id = t.id
+            WHERE s.id = ?
+            """,
+            (session_id,),
+        ).fetchone()
+        if not row:
+            raise HTTPException(status_code=404, detail="未找到实训会话")
+        if (
+            current_user
+            and current_user.get("role") == "intern"
+            and row["user_id"]
+            and row["user_id"] != current_user["id"]
+        ):
+            raise HTTPException(status_code=403, detail="权限不足：仅可查看或操作本人的实训会话。")
+        subs = conn.execute(
+            "SELECT * FROM submissions WHERE session_id = ? ORDER BY round_no DESC",
+            (session_id,),
+        ).fetchall()
+    return {"row": dict(row), "subs": [dict(s) for s in subs]}
+
+
+def _serialize_session(bundle: Dict) -> Dict:
+    row = bundle["row"]
+    subs = bundle["subs"]
+    lab = GOLDEN_LABS[row["lab_id"]]
+    telemetry = get_session_telemetry(row["id"])
+    latest_report = json.loads(row["latest_report_json"] or "{}")
+    latest_sub = subs[0] if subs else None
+
+    return {
+        "session_id": row["id"],
+        "task_id": row["task_id"],
+        "task_title": row["task_title"],
+        "intern_name": row["intern_name"],
+        "lab_id": row["lab_id"],
+        "project_state": row["project_state"],
+        "state_label": lab["state_label"],
+        "mode": row["mode"],
+        "pipeline_stages": lab["pipeline_stages"],
+        "current_step_idx": row["current_step_idx"],
+        "status": row["status"],
+        "brief": row["custom_brief"] or lab["brief"],
+        "incident_logs": lab["incident_logs"],
+        "starter_code": lab["starter_code"],
+        "reference_code": lab["reference_code"] if row["mode"] == "training" else None,
+        "current_code": row["current_code"],
+        "messages": json.loads(row["messages_json"] or "[]"),
+        "hint_level_used": row["hint_level_used"],
+        "paste_events_count": row["paste_events_count"],
+        "qa_questions": json.loads(row["qa_questions_json"] or "[]"),
+        "qa_evaluation": json.loads(row["qa_answers_json"] or "{}"),
+        "weights": json.loads(row["weights_json"]),
+        "redlines": json.loads(row["redlines_json"]),
+        "budget_cny": row["budget_cny"],
+        "pass_score": row["pass_score"],
+        "latest_score": row["latest_score"],
+        "latest_report": latest_report,
+        "latest_submission": {
+            "round_no": latest_sub["round_no"],
+            "gate_passed": bool(latest_sub["gate_passed"]),
+            "gate_issues": json.loads(latest_sub["gate_issues_json"]),
+            "sandbox_passed": bool(latest_sub["sandbox_passed"]),
+            "sandbox_output": json.loads(latest_sub["sandbox_output_json"]),
+            "agent_review": json.loads(latest_sub["agent_review_json"]),
+            "weighted_score": latest_sub["weighted_score"],
+            "redline_violations": json.loads(latest_sub["redline_violations_json"]),
+            "delivery_ready": bool(latest_sub["delivery_ready"]),
+        }
+        if latest_sub
+        else None,
+        "telemetry": telemetry,
+        "supervisor_decision": row["supervisor_decision"],
+        "supervisor_note": row["supervisor_note"],
+        "isolation_label": ISOLATION_LABEL,
+    }
+
+
+@router.post("/sessions")
+def start_session(req: StartSessionRequest, current_user: Dict = Depends(get_current_user)) -> Dict:
+    with db_session() as conn:
+        task = conn.execute("SELECT * FROM tasks WHERE id = ?", (req.task_id,)).fetchone()
+        if not task:
+            raise HTTPException(status_code=404, detail=f"未找到任务 {req.task_id}")
+        lab = GOLDEN_LABS[task["lab_id"]]
+        session_id = new_id("sess")
+        now = utc_now_iso()
+        # Real-name binding tied strictly to authenticated account
+        intern_name = current_user["display_name"]
+        init_messages = [
+            {
+                "role": "pm",
+                "speaker": "产品经理 Agent",
+                "content": (
+                    f"欢迎进入【{lab['title']}】实训工坊（{lab['state_label']}）。"
+                    "请先仔细阅读左侧任务说明与系统报警日志；如有需求口径或边界疑问，随时在这里向我提问澄清。"
+                ),
+                "timestamp": now,
+            }
+        ]
+        conn.execute(
+            """
+            INSERT INTO sessions
+            (id, task_id, user_id, intern_name, mode, current_step_idx, status, messages_json,
+             current_code, created_at, updated_at)
+            VALUES (?, ?, ?, ?, ?, 0, 'in_progress', ?, ?, ?, ?)
+            """,
+            (
+                session_id,
+                task["id"],
+                current_user["id"],
+                intern_name,
+                task["mode"],
+                json.dumps(init_messages, ensure_ascii=False),
+                lab["starter_code"],
+                now,
+                now,
+            ),
+        )
+    return _serialize_session(_load_session_and_task(session_id, current_user))
+
+
+@router.get("/sessions/{session_id}")
+def get_session(session_id: str, current_user: Dict = Depends(get_current_user)) -> Dict:
+    return _serialize_session(_load_session_and_task(session_id, current_user))
+
+
+@router.post("/sessions/{session_id}/chat")
+def chat_with_pm(session_id: str, req: ChatRequest, current_user: Dict = Depends(get_current_user)) -> Dict:
+    bundle = _load_session_and_task(session_id, current_user)
+    row = bundle["row"]
+    lab = GOLDEN_LABS[row["lab_id"]]
+    messages = json.loads(row["messages_json"] or "[]")
+    now = utc_now_iso()
+
+    messages.append({"role": "intern", "speaker": row["intern_name"], "content": req.message.strip(), "timestamp": now})
+    intern_turns = sum(1 for m in messages if m.get("role") == "intern")
+
+    pm_res = pm_chat_reply(
+        session_id=session_id,
+        lab=lab,
+        user_message=req.message.strip(),
+        chat_history=messages,
+        budget_cny=float(row["budget_cny"]),
+        turn_count=intern_turns,
+    )
+
+    messages.append({"role": "pm", "speaker": "产品经理 Agent", "content": pm_res["reply"], "timestamp": utc_now_iso()})
+    if pm_res.get("incident_message") and not any(m.get("is_incident") for m in messages):
+        messages.append(
+            {
+                "role": "incident",
+                "speaker": "混沌事件注入 Agent",
+                "content": pm_res["incident_message"],
+                "is_incident": True,
+                "timestamp": utc_now_iso(),
+            }
+        )
+
+    new_step = max(row["current_step_idx"], 1)
+    with db_session() as conn:
+        conn.execute(
+            "UPDATE sessions SET messages_json = ?, current_step_idx = ?, updated_at = ? WHERE id = ?",
+            (json.dumps(messages, ensure_ascii=False), new_step, utc_now_iso(), session_id),
+        )
+
+    return {
+        "messages": messages,
+        "pm_reply": pm_res,
+        "telemetry": get_session_telemetry(session_id),
+    }
+
+
+@router.post("/sessions/{session_id}/hint")
+def get_progressive_hint(session_id: str, req: HintRequest, current_user: Dict = Depends(get_current_user)) -> Dict:
+    bundle = _load_session_and_task(session_id, current_user)
+    row = bundle["row"]
+    if row["mode"] == "exam":
+        raise HTTPException(status_code=403, detail="当前处于【企业正式考核闭卷模式】，渐进式提示已锁死！")
+
+    lab = GOLDEN_LABS[row["lab_id"]]
+    code = req.code if req.code is not None else row["current_code"]
+    hint_res = progressive_hint(
+        session_id=session_id,
+        lab=lab,
+        current_code=code,
+        hint_level=req.level,
+        budget_cny=float(row["budget_cny"]),
+    )
+
+    messages = json.loads(row["messages_json"] or "[]")
+    messages.append(
+        {
+            "role": "mentor",
+            "speaker": f"导师提示 ({hint_res['hint_title']})",
+            "content": hint_res["hint_content"],
+            "timestamp": utc_now_iso(),
+        }
+    )
+    with db_session() as conn:
+        conn.execute(
+            "UPDATE sessions SET hint_level_used = MAX(hint_level_used, ?), messages_json = ?, updated_at = ? WHERE id = ?",
+            (req.level, json.dumps(messages, ensure_ascii=False), utc_now_iso(), session_id),
+        )
+    return {"hint": hint_res, "messages": messages, "telemetry": get_session_telemetry(session_id)}
+
+
+@router.post("/sessions/{session_id}/submit")
+def submit_code(session_id: str, req: SubmitCodeRequest, current_user: Dict = Depends(get_current_user)) -> Dict:
+    bundle = _load_session_and_task(session_id, current_user)
+    row = bundle["row"]
+    prev_subs = bundle["subs"]
+    lab = GOLDEN_LABS[row["lab_id"]]
+    weights = json.loads(row["weights_json"])
+    redlines = json.loads(row["redlines_json"])
+    messages = json.loads(row["messages_json"] or "[]")
+    round_no = (prev_subs[0]["round_no"] + 1) if prev_subs else 1
+    diff_text = compute_unified_diff(lab["starter_code"], req.code)
+
+    # 1. Zero-Token Gatekeeper (AST + Regex secrets + signature)
+    gate_res = run_zero_token_gate(req.code, lab.get("required_symbols"))
+    if not gate_res["passed"]:
+        saved_tok = int(gate_res["estimated_saved_tokens"])
+        record_token_ledger(
+            session_id=session_id,
+            agent_name="0词元前置门禁 (Zero-Token Gate)",
+            model="local-ast-gate",
+            prompt_tokens=0,
+            cache_hit_tokens=0,
+            cache_miss_tokens=0,
+            completion_tokens=0,
+            cost_cny=0.0,
+            latency_ms=3,
+            saved_by_gate_tokens=saved_tok,
+        )
+        gate_defects = [
+            {
+                "line": i["line"],
+                "severity": i["severity"],
+                "rule_code": i["rule_code"],
+                "title": i["title"],
+                "plain_explanation": i["plain_explanation"],
+            }
+            for i in gate_res["issues"]
+        ]
+        stage_scores = {s: 45.0 for s in lab["pipeline_stages"]}
+        weighted_score = compute_weighted_score(stage_scores, weights)
+        redline_violations = [
+            {"code": i["rule_code"], "title": i["title"], "detail": i["plain_explanation"]}
+            for i in gate_res["issues"]
+            if i["severity"] == "redline"
+        ]
+        delivery_gate = evaluate_delivery_gate(weighted_score, float(row["pass_score"]), redline_violations)
+        agent_review = {
+            "stage_scores": stage_scores,
+            "project_defects": gate_defects,
+            "personal_gaps": ["提交前未做基础语法与敏感凭据自检，被 0 词元前置门禁拦截（节省 2,800 Tokens）。"],
+            "hit_norm_codes": [i["rule_code"] for i in gate_res["issues"]],
+            "architect_summary": f"【0 词元前置熔断】本地静态扫描拦截 {len(gate_defects)} 项阻断问题，未消耗大模型词元。",
+            "offline_fallback": False,
+        }
+        sandbox_res = {
+            "passed": False,
+            "isolation_label": ISOLATION_LABEL,
+            "stdout": "[BLOCKED BY ZERO-TOKEN GATE] 代码未通过前置静态/安全门禁，已跳过沙盒压测与大模型评审以节省词元。",
+            "detected_rule_codes": [i["rule_code"] for i in gate_res["issues"]],
+        }
+    else:
+        # 2. Process-Isolated Test Harness
+        sandbox_res = run_isolated_harness(lab["id"], req.code)
+        # 3. Multi-Agent Code Review
+        agent_review = architect_code_review(
+            session_id=session_id,
+            lab=lab,
+            current_code=req.code,
+            diff_text=diff_text,
+            sandbox_result=sandbox_res,
+            chat_history=messages,
+            redlines=redlines,
+            budget_cny=float(row["budget_cny"]),
+        )
+        stage_scores = agent_review["stage_scores"]
+        weighted_score = compute_weighted_score(stage_scores, weights)
+
+        # Deterministic Redline Detection combining sandbox rules + agent defects
+        redline_violations = []
+        seen_codes = set()
+        for code in sandbox_res.get("detected_rule_codes", []):
+            if code in redlines and code not in seen_codes:
+                seen_codes.add(code)
+                redline_violations.append(
+                    {"code": code, "title": f"触发企业交付红线 {code}", "detail": sandbox_res.get("stdout", "")}
+                )
+        for d in agent_review.get("project_defects", []):
+            code = d.get("rule_code")
+            if d.get("severity") == "redline" and code in redlines and code not in seen_codes:
+                seen_codes.add(code)
+                redline_violations.append(
+                    {"code": code, "title": d.get("title", code), "detail": d.get("plain_explanation", "")}
+                )
+
+        delivery_gate = evaluate_delivery_gate(weighted_score, float(row["pass_score"]), redline_violations)
+
+    prev_score = row["latest_score"]
+    prev_defects_count = None
+    if prev_subs:
+        prev_rev = json.loads(prev_subs[0]["agent_review_json"] or "{}")
+        prev_defects_count = len(prev_rev.get("project_defects", []))
+
+    score_delta = compute_score_delta(
+        prev_score,
+        weighted_score,
+        prev_defects_count,
+        len(agent_review.get("project_defects", [])),
+    )
+
+    messages.append(
+        {
+            "role": "sandbox" if gate_res["passed"] else "gate",
+            "speaker": "混沌压测与评审汇报" if gate_res["passed"] else "0词元前置门禁",
+            "content": f"[第 {round_no} 轮验证 · 综合得分 {weighted_score} 分] {sandbox_res.get('stdout', '')}\n{agent_review.get('architect_summary', '')}",
+            "timestamp": utc_now_iso(),
+        }
+    )
+
+    report_payload = {
+        "session_id": session_id,
+        "task_id": row["task_id"],
+        "intern_name": row["intern_name"],
+        "weighted_score": weighted_score,
+        "delivery_ready": delivery_gate["delivery_ready"],
+        "delivery_gate": delivery_gate,
+        "score_delta": score_delta,
+        "timestamp": utc_now_iso(),
+    }
+    cert = generate_certificate_fingerprint(report_payload)
+    report_payload["certificate"] = cert
+
+    # Advance pipeline step
+    total_stages = len(lab["pipeline_stages"])
+    next_step = total_stages - 1 if sandbox_res.get("passed") else min(total_stages - 2, max(1, row["current_step_idx"] + 1))
+
+    with db_session() as conn:
+        conn.execute(
+            """
+            INSERT INTO submissions
+            (id, session_id, round_no, code, diff_text, gate_passed, gate_issues_json,
+             sandbox_passed, sandbox_output_json, agent_review_json, weighted_score,
+             redline_violations_json, delivery_ready, created_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                new_id("sub"),
+                session_id,
+                round_no,
+                req.code,
+                diff_text,
+                1 if gate_res["passed"] else 0,
+                json.dumps(gate_res["issues"], ensure_ascii=False),
+                1 if sandbox_res.get("passed") else 0,
+                json.dumps(sandbox_res, ensure_ascii=False),
+                json.dumps(agent_review, ensure_ascii=False),
+                weighted_score,
+                json.dumps(redline_violations, ensure_ascii=False),
+                1 if delivery_gate["delivery_ready"] else 0,
+                utc_now_iso(),
+            ),
+        )
+        conn.execute(
+            """
+            UPDATE sessions
+            SET current_code = ?,
+                current_step_idx = ?,
+                paste_events_count = paste_events_count + ?,
+                messages_json = ?,
+                latest_score = ?,
+                latest_report_json = ?,
+                updated_at = ?
+            WHERE id = ?
+            """,
+            (
+                req.code,
+                next_step,
+                max(0, req.paste_events_count),
+                json.dumps(messages, ensure_ascii=False),
+                weighted_score,
+                json.dumps(report_payload, ensure_ascii=False),
+                utc_now_iso(),
+                session_id,
+            ),
+        )
+
+    return _serialize_session(_load_session_and_task(session_id))
+
+
+@router.post("/sessions/{session_id}/targeted-qa/generate")
+def api_generate_targeted_qa(session_id: str, current_user: Dict = Depends(get_current_user)) -> Dict:
+    bundle = _load_session_and_task(session_id, current_user)
+    row = bundle["row"]
+    lab = GOLDEN_LABS[row["lab_id"]]
+    diff_text = compute_unified_diff(lab["starter_code"], row["current_code"])
+    qa_res = generate_targeted_questions(
+        session_id=session_id,
+        lab=lab,
+        current_code=row["current_code"],
+        diff_text=diff_text,
+        budget_cny=float(row["budget_cny"]),
+    )
+    with db_session() as conn:
+        conn.execute(
+            "UPDATE sessions SET qa_questions_json = ?, updated_at = ? WHERE id = ?",
+            (json.dumps(qa_res["questions"], ensure_ascii=False), utc_now_iso(), session_id),
+        )
+    return {
+        "questions": qa_res["questions"],
+        "offline_fallback": qa_res["offline_fallback"],
+        "telemetry": get_session_telemetry(session_id),
+    }
+
+
+@router.post("/sessions/{session_id}/targeted-qa/submit")
+def api_submit_targeted_qa(
+    session_id: str,
+    req: TargetedQASubmitRequest,
+    current_user: Dict = Depends(get_current_user),
+) -> Dict:
+    bundle = _load_session_and_task(session_id, current_user)
+    row = bundle["row"]
+    subs = bundle["subs"]
+    if not subs:
+        raise HTTPException(status_code=400, detail="请先提交代码完成沙盒压测后再提交靶向追问。")
+
+    lab = GOLDEN_LABS[row["lab_id"]]
+    questions = json.loads(row["qa_questions_json"] or "[]")
+    if not questions:
+        raise HTTPException(status_code=400, detail="尚未生成靶向追问题目。")
+
+    total_paste = int(row["paste_events_count"]) + max(0, int(req.paste_events_count))
+    eval_res = evaluate_targeted_answers(
+        session_id=session_id,
+        lab=lab,
+        questions=questions,
+        answers=[a.model_dump() for a in req.answers],
+        paste_events_count=total_paste,
+        budget_cny=float(row["budget_cny"]),
+    )
+
+    # Update final stage score in latest submission & recompute deterministic weighted score
+    latest_sub = subs[0]
+    agent_review = json.loads(latest_sub["agent_review_json"])
+    final_stage_name = lab["pipeline_stages"][-1]
+    stage_scores = agent_review.get("stage_scores", {})
+    stage_scores[final_stage_name] = eval_res["understanding_score"]
+    agent_review["stage_scores"] = stage_scores
+
+    weights = json.loads(row["weights_json"])
+    redline_violations = json.loads(latest_sub["redline_violations_json"])
+    weighted_score = compute_weighted_score(stage_scores, weights)
+    delivery_gate = evaluate_delivery_gate(weighted_score, float(row["pass_score"]), redline_violations)
+
+    report_payload = json.loads(row["latest_report_json"] or "{}")
+    report_payload["weighted_score"] = weighted_score
+    report_payload["delivery_ready"] = delivery_gate["delivery_ready"]
+    report_payload["delivery_gate"] = delivery_gate
+    report_payload["qa_evaluation"] = eval_res
+    report_payload["timestamp"] = utc_now_iso()
+    report_payload["certificate"] = generate_certificate_fingerprint(
+        {
+            "session_id": session_id,
+            "task_id": row["task_id"],
+            "intern_name": row["intern_name"],
+            "weighted_score": weighted_score,
+            "delivery_ready": delivery_gate["delivery_ready"],
+            "timestamp": report_payload["timestamp"],
+        }
+    )
+
+    with db_session() as conn:
+        conn.execute(
+            """
+            UPDATE submissions
+            SET agent_review_json = ?, weighted_score = ?, delivery_ready = ?
+            WHERE id = ?
+            """,
+            (
+                json.dumps(agent_review, ensure_ascii=False),
+                weighted_score,
+                1 if delivery_gate["delivery_ready"] else 0,
+                latest_sub["id"],
+            ),
+        )
+        conn.execute(
+            """
+            UPDATE sessions
+            SET status = 'completed',
+                paste_events_count = ?,
+                qa_answers_json = ?,
+                latest_score = ?,
+                latest_report_json = ?,
+                updated_at = ?
+            WHERE id = ?
+            """,
+            (
+                total_paste,
+                json.dumps(eval_res, ensure_ascii=False),
+                weighted_score,
+                json.dumps(report_payload, ensure_ascii=False),
+                utc_now_iso(),
+                session_id,
+            ),
+        )
+
+    return _serialize_session(_load_session_and_task(session_id))

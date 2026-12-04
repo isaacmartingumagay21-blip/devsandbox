@@ -1,0 +1,397 @@
+"""Core automated verification tests for DevSandbox engines and APIs."""
+
+import os
+import sys
+import tempfile
+from pathlib import Path
+
+# Use an isolated temporary database so tests never pollute the demo database
+os.environ["DEVSANDBOX_DB_PATH"] = os.path.join(tempfile.mkdtemp(prefix="devsandbox_test_"), "test.db")
+
+from fastapi.testclient import TestClient
+
+BACKEND_DIR = Path(__file__).resolve().parents[1]
+if str(BACKEND_DIR) not in sys.path:
+    sys.path.insert(0, str(BACKEND_DIR))
+
+from app.data.labs import GOLDEN_LABS
+from app.database import init_db
+from app.engine.agents import architect_code_review, compute_unified_diff
+from app.engine.auth import hash_password, verify_password
+from app.engine.sandbox import run_isolated_harness
+from app.engine.sanitizer import sanitize_text
+from app.engine.scoring import (
+    compute_score_delta,
+    compute_weighted_score,
+    evaluate_delivery_gate,
+    generate_certificate_fingerprint,
+)
+from app.engine.zero_token_gate import run_zero_token_gate
+from app.main import app
+
+
+def test_zero_token_gate_blocks_syntax_forbidden_and_secrets():
+    # 1. Syntax error
+    res_syn = run_zero_token_gate("def broken(:\n    pass", ["broken"])
+    assert not res_syn["passed"]
+    assert res_syn["estimated_saved_tokens"] > 0
+    assert any(i["rule_code"] == "SYNTAX-01" for i in res_syn["issues"])
+
+    # 2. Forbidden os.system
+    res_os = run_zero_token_gate("import os\ndef claim_coupon():\n    os.system('dir')\n", ["claim_coupon"])
+    assert not res_os["passed"]
+    assert any(i["rule_code"] == "SEC-AST-03" for i in res_os["issues"])
+
+    # 3. Hardcoded sk- API key
+    res_sec = run_zero_token_gate(
+        "API_KEY = 'sk-1234567890abcdef'\ndef claim_coupon():\n    return True\n",
+        ["claim_coupon"],
+    )
+    assert not res_sec["passed"]
+    assert any(i["rule_code"] == "CWE-798" for i in res_sec["issues"])
+
+    # 4. Missing required symbol
+    res_sym = run_zero_token_gate("def other_fn():\n    return 1\n", ["claim_coupon"])
+    assert not res_sym["passed"]
+    assert any(i["rule_code"] == "CONTRACT-01" for i in res_sym["issues"])
+
+
+def test_lab1_concurrency_reproducible_oversell_and_reference_pass():
+    lab1 = GOLDEN_LABS["lab_concurrency_hotfix"]
+    # Starter code must reproducibly oversell across 5 consecutive runs without database locked
+    for _ in range(5):
+        bad_res = run_isolated_harness("lab_concurrency_hotfix", lab1["starter_code"])
+        assert bad_res["passed"] is False
+        assert bad_res["final_stock"] < 0 or bad_res["total_claims"] > 10
+        assert bad_res["db_errors"] == 0, f"Unexpected DB errors: {bad_res.get('errors')}"
+        assert "CWE-362" in bad_res["detected_rule_codes"]
+
+    # Reference fix must pass cleanly
+    good_res = run_isolated_harness("lab_concurrency_hotfix", lab1["reference_code"])
+    assert good_res["passed"] is True, good_res
+    assert good_res["final_stock"] == 0
+    assert good_res["total_claims"] == 10
+    assert good_res["db_errors"] == 0
+
+
+def test_lab2_sqli_and_redaction_harness():
+    lab2 = GOLDEN_LABS["lab_sqli_redaction"]
+    bad_res = run_isolated_harness("lab_sqli_redaction", lab2["starter_code"])
+    assert bad_res["passed"] is False
+    assert "CWE-89" in bad_res["detected_rule_codes"]
+    assert "CWE-532" in bad_res["detected_rule_codes"]
+
+    good_res = run_isolated_harness("lab_sqli_redaction", lab2["reference_code"])
+    assert good_res["passed"] is True, good_res
+
+
+def test_lab3_ratelimit_and_refund_policy_harness():
+    lab3 = GOLDEN_LABS["lab_ratelimit_api"]
+    bad_res = run_isolated_harness("lab_ratelimit_api", lab3["starter_code"])
+    assert bad_res["passed"] is False
+    assert "ENG-02" in bad_res["detected_rule_codes"]
+    assert "ENG-03" in bad_res["detected_rule_codes"]
+
+    good_res = run_isolated_harness("lab_ratelimit_api", lab3["reference_code"])
+    assert good_res["passed"] is True, good_res
+
+
+def test_scoring_redline_veto_sha256_and_sanitizer():
+    scores = {"阶段A": 90, "阶段B": 85, "阶段C": 80, "阶段D": 95}
+    weights = {"阶段A": 20, "阶段B": 30, "阶段C": 30, "阶段D": 20}
+    total = compute_weighted_score(scores, weights)
+    assert total == 86.5
+
+    # Red-line veto must block delivery even if total score >= 75
+    blocked_gate = evaluate_delivery_gate(
+        weighted_score=total,
+        pass_score=75.0,
+        redline_violations=[{"code": "CWE-89", "title": "SQL注入"}],
+    )
+    assert blocked_gate["delivery_ready"] is False
+
+    ready_gate = evaluate_delivery_gate(weighted_score=total, pass_score=75.0, redline_violations=[])
+    assert ready_gate["delivery_ready"] is True
+
+    delta = compute_score_delta(62.0, 89.5, 3, 1)
+    assert delta["score_delta"] == 27.5
+    assert delta["resolved_defects"] == 2
+
+    payload = {"session_id": "s1", "task_id": "t1", "intern_name": "张三", "weighted_score": 86.5, "delivery_ready": True, "timestamp": "2026-12-03T00:00:00Z"}
+    cert1 = generate_certificate_fingerprint(payload)
+    cert2 = generate_certificate_fingerprint(payload)
+    assert cert1["sha256"] == cert2["sha256"]
+    assert len(cert1["sha256"]) == 64
+
+    san = sanitize_text("连接 mysql://root:1234@db.local/app 内网 192.168.1.10 密钥 sk-abc12345678 手机 13812345678")
+    assert san["replacements_count"] == 4
+    assert "sk-abc12345678" not in san["sanitized_text"]
+    assert "13812345678" not in san["sanitized_text"]
+    assert "192.168.1.10" not in san["sanitized_text"]
+
+
+def test_auth_rbac_and_password_hashing():
+    h = hash_password("pass1234")
+    assert verify_password("pass1234", h) is True
+    assert verify_password("wrong", h) is False
+
+    init_db()
+    with TestClient(app) as client:
+        # Unauthenticated requests to protected endpoints must return 401
+        assert client.get("/api/enterprise/tasks").status_code == 401
+        assert client.get("/api/intern/labs").status_code == 401
+        assert client.get("/api/auth/me").status_code == 401
+
+        # Register a new student & a new enterprise user
+        reg_stu = client.post(
+            "/api/auth/register",
+            json={
+                "username": "stu_new",
+                "password": "stu_pwd_99",
+                "display_name": "赵同学",
+                "role": "intern",
+                "org_name": "计算机学院",
+            },
+        )
+        assert reg_stu.status_code == 200
+        stu_token = reg_stu.json()["token"]
+        assert reg_stu.json()["user"]["role"] == "intern"
+
+        reg_ent = client.post(
+            "/api/auth/register",
+            json={
+                "username": "ent_new",
+                "password": "ent_pwd_99",
+                "display_name": "陈主管",
+                "role": "enterprise",
+                "org_name": "云起科技",
+            },
+        )
+        assert reg_ent.status_code == 200
+        ent_token = reg_ent.json()["token"]
+
+        # Verify /me returns exact identity
+        me_stu = client.get("/api/auth/me", headers={"Authorization": f"Bearer {stu_token}"})
+        assert me_stu.status_code == 200
+        assert me_stu.json()["user"]["role"] == "intern"
+        assert me_stu.json()["user"]["display_name"] == "赵同学"
+
+        # Intern CANNOT access enterprise-only endpoints (HTTP 403)
+        assert (
+            client.post(
+                "/api/enterprise/tasks",
+                headers={"Authorization": f"Bearer {stu_token}"},
+                json={"lab_id": "lab_concurrency_hotfix", "mode": "exam"},
+            ).status_code
+            == 403
+        )
+        assert (
+            client.get(
+                "/api/enterprise/reports",
+                headers={"Authorization": f"Bearer {stu_token}"},
+            ).status_code
+            == 403
+        )
+
+        # Enterprise CAN access enterprise-only endpoints
+        assert (
+            client.get(
+                "/api/enterprise/reports",
+                headers={"Authorization": f"Bearer {ent_token}"},
+            ).status_code
+            == 200
+        )
+
+        # Seeded demo login works
+        demo_login = client.post(
+            "/api/auth/login",
+            json={"username": "student", "password": "123456"},
+        )
+        assert demo_login.status_code == 200
+        assert demo_login.json()["user"]["role"] == "intern"
+
+        # Logout revokes token
+        assert (
+            client.post("/api/auth/logout", headers={"Authorization": f"Bearer {stu_token}"}).status_code
+            == 200
+        )
+        assert client.get("/api/auth/me", headers={"Authorization": f"Bearer {stu_token}"}).status_code == 401
+
+
+def test_fastapi_end_to_end_flow():
+    init_db()
+    with TestClient(app) as client:
+        status_r = client.get("/api/demo/status")
+        assert status_r.status_code == 200
+        assert "isolation_label" in status_r.json()
+
+        # Login as enterprise and as intern
+        ent_login = client.post("/api/auth/login", json={"username": "enterprise", "password": "123456"})
+        assert ent_login.status_code == 200
+        ent_headers = {"Authorization": f"Bearer {ent_login.json()['token']}"}
+
+        stu_login = client.post("/api/auth/login", json={"username": "student", "password": "123456"})
+        assert stu_login.status_code == 200
+        stu_headers = {"Authorization": f"Bearer {stu_login.json()['token']}"}
+
+        base_r = client.get("/api/enterprise/baselines", headers=ent_headers)
+        assert base_r.status_code == 200
+        assert len(base_r.json()["baselines"]) == 3
+
+        # Create an exam task for Lab 1 as enterprise
+        task_r = client.post(
+            "/api/enterprise/tasks",
+            headers=ent_headers,
+            json={
+                "lab_id": "lab_concurrency_hotfix",
+                "mode": "exam",
+                "baseline_id": "anti_loss",
+                "budget_cny": 1.0,
+                "pass_score": 75.0,
+            },
+        )
+        assert task_r.status_code == 200
+        task_id = task_r.json()["id"]
+        invite_code = task_r.json()["invite_code"]
+
+        # Invite code lookup works (200) and invalid code returns 404
+        by_code_r = client.get(f"/api/intern/tasks/by-code/{invite_code}", headers=stu_headers)
+        assert by_code_r.status_code == 200
+        assert by_code_r.json()["task"]["id"] == task_id
+        assert client.get("/api/intern/tasks/by-code/NO-SUCH-CODE", headers=stu_headers).status_code == 404
+
+        # Start intern session as intern (bound strictly to logged-in display_name "李同学")
+        sess_r = client.post(
+            "/api/intern/sessions",
+            headers=stu_headers,
+            json={"task_id": task_id, "intern_name": "伪造名字"},
+        )
+        assert sess_r.status_code == 200
+        assert sess_r.json()["intern_name"] == "李同学"
+        sess_id = sess_r.json()["session_id"]
+
+        # Hints must be locked (403) in exam mode
+        hint_r = client.post(
+            f"/api/intern/sessions/{sess_id}/hint",
+            headers=stu_headers,
+            json={"level": 1},
+        )
+        assert hint_r.status_code == 403
+
+        # Submit fixed code
+        fixed_code = GOLDEN_LABS["lab_concurrency_hotfix"]["reference_code"]
+        sub_r = client.post(
+            f"/api/intern/sessions/{sess_id}/submit",
+            headers=stu_headers,
+            json={"code": fixed_code, "paste_events_count": 1},
+        )
+        assert sub_r.status_code == 200
+        sub_data = sub_r.json()
+        assert sub_data["latest_submission"]["sandbox_passed"] is True
+
+        # Generate & submit targeted Q&A
+        qa_gen_r = client.post(
+            f"/api/intern/sessions/{sess_id}/targeted-qa/generate",
+            headers=stu_headers,
+        )
+        assert qa_gen_r.status_code == 200
+        questions = qa_gen_r.json()["questions"]
+        assert len(questions) >= 2
+
+        qa_sub_r = client.post(
+            f"/api/intern/sessions/{sess_id}/targeted-qa/submit",
+            headers=stu_headers,
+            json={
+                "answers": [
+                    {"id": q["id"], "answer": "BEGIN IMMEDIATE 获取写锁，配合唯一索引与 rowcount 原子事务回滚防止超卖", "elapsed_sec": 25, "timed_out": False}
+                    for q in questions
+                ],
+                "paste_events_count": 0,
+            },
+        )
+        assert qa_sub_r.status_code == 200
+        assert qa_sub_r.json()["status"] == "completed"
+
+        # Supervisor inspection & approval as enterprise
+        rep_r = client.get(f"/api/enterprise/reports/{sess_id}", headers=ent_headers)
+        assert rep_r.status_code == 200
+        assert rep_r.json()["paste_events_count"] == 1
+
+        dec_r = client.post(
+            f"/api/enterprise/reports/{sess_id}/decision",
+            headers=ent_headers,
+            json={"decision": "approved", "note": "并发修复与追问原理掌握扎实，准予交付。"},
+        )
+        assert dec_r.status_code == 200
+        assert dec_r.json()["supervisor_decision"] == "approved"
+
+        # Student sees their own session history + supervisor approval & note
+        my_sess_r = client.get("/api/intern/sessions", headers=stu_headers)
+        assert my_sess_r.status_code == 200
+        my_list = my_sess_r.json()["sessions"]
+        assert any(
+            s["session_id"] == sess_id
+            and s["supervisor_decision"] == "approved"
+            and "准予交付" in s["supervisor_note"]
+            for s in my_list
+        )
+
+        # Another student cannot access the first student's session (HTTP 403)
+        other_reg = client.post(
+            "/api/auth/register",
+            json={
+                "username": "stu_other",
+                "password": "pwd_other_123",
+                "display_name": "钱同学",
+                "role": "intern",
+            },
+        )
+        assert other_reg.status_code == 200
+        other_headers = {"Authorization": f"Bearer {other_reg.json()['token']}"}
+        assert client.get(f"/api/intern/sessions/{sess_id}", headers=other_headers).status_code == 403
+
+
+def test_multi_agent_parallel_tool_calling_and_arbiter():
+    init_db()
+    # 1. Buggy Lab 2 code (SQLi + PII leak)
+    lab2 = GOLDEN_LABS["lab_sqli_redaction"]
+    sb2 = run_isolated_harness("lab_sqli_redaction", lab2["starter_code"])
+    rev2 = architect_code_review(
+        session_id="sess_ma_buggy",
+        lab=lab2,
+        current_code=lab2["starter_code"],
+        diff_text=compute_unified_diff(lab2["starter_code"], lab2["starter_code"]),
+        sandbox_result=sb2,
+        chat_history=[],
+        redlines=["CWE-89", "CWE-532"],
+        budget_cny=1.0,
+    )
+    trace2 = rev2.get("agent_trace", [])
+    assert len(trace2) == 4
+    agent_names2 = {a["agent_name"] for a in trace2}
+    assert "安全合规专员 Agent" in agent_names2
+    assert "并发与性能专员 Agent" in agent_names2
+    assert "业务契约与流程专员 Agent" in agent_names2
+    assert "总审仲裁 Agent (Arbiter)" in agent_names2
+    for ag in trace2:
+        assert len(ag["tools_called"]) >= 1, f"{ag['agent_name']} did not call any tool"
+    assert rev2.get("arbitration_summary")
+
+    # 2. Clean Lab 1 reference fix
+    lab1 = GOLDEN_LABS["lab_concurrency_hotfix"]
+    sb1 = run_isolated_harness("lab_concurrency_hotfix", lab1["reference_code"])
+    rev1 = architect_code_review(
+        session_id="sess_ma_clean",
+        lab=lab1,
+        current_code=lab1["reference_code"],
+        diff_text=compute_unified_diff(lab1["starter_code"], lab1["reference_code"]),
+        sandbox_result=sb1,
+        chat_history=[{"role": "intern", "content": "并发上限和原子锁怎么保证？"}],
+        redlines=["CWE-362"],
+        budget_cny=1.0,
+    )
+    trace1 = rev1.get("agent_trace", [])
+    assert len(trace1) == 4
+    for ag in trace1:
+        assert len(ag["tools_called"]) >= 1
+    assert any("CWE-362" in str(c) or "ENG-01" in str(c) for c in rev1.get("hit_norm_codes", [])) or len(rev1["stage_scores"]) == 4

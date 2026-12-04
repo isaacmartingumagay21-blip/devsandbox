@@ -1,0 +1,125 @@
+const API_BASE = "/api";
+const AUTH_TOKEN_KEY = "devsandbox_auth_token";
+
+export function getStoredToken() {
+  return localStorage.getItem(AUTH_TOKEN_KEY) || "";
+}
+
+export function setStoredToken(token) {
+  if (token) {
+    localStorage.setItem(AUTH_TOKEN_KEY, token);
+  }
+}
+
+export function clearStoredToken() {
+  localStorage.removeItem(AUTH_TOKEN_KEY);
+}
+
+async function request(path, options = {}) {
+  const token = getStoredToken();
+  const headers = {
+    "Content-Type": "application/json",
+    ...(options.headers || {}),
+  };
+  if (token) {
+    headers.Authorization = `Bearer ${token}`;
+  }
+
+  const res = await fetch(`${API_BASE}${path}`, {
+    ...options,
+    headers,
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    if (res.status === 401 && path !== "/auth/login" && path !== "/auth/register") {
+      clearStoredToken();
+    }
+    throw new Error(data.detail || `请求失败 (${res.status})`);
+  }
+  return data;
+}
+
+export const api = {
+  getStatus: () => request("/demo/status"),
+  getSnapshots: () => request("/demo/snapshots"),
+
+  // Auth
+  login: (username, password) =>
+    request("/auth/login", {
+      method: "POST",
+      body: JSON.stringify({ username, password }),
+    }),
+  register: (payload) =>
+    request("/auth/register", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  me: () => request("/auth/me"),
+  logout: () =>
+    request("/auth/logout", {
+      method: "POST",
+    }),
+
+  // Enterprise
+  getBaselines: () => request("/enterprise/baselines"),
+  previewSanitize: (payload) =>
+    request("/enterprise/norms/preview-sanitize", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  createNorm: (payload) =>
+    request("/enterprise/norms", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  getTasks: () => request("/enterprise/tasks"),
+  createTask: (payload) =>
+    request("/enterprise/tasks", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  getReports: () => request("/enterprise/reports"),
+  getReportDetail: (sessionId) => request(`/enterprise/reports/${sessionId}`),
+  submitDecision: (sessionId, decision, note) =>
+    request(`/enterprise/reports/${sessionId}/decision`, {
+      method: "POST",
+      body: JSON.stringify({ decision, note }),
+    }),
+  getRoiTelemetry: () => request("/enterprise/roi-telemetry"),
+
+  // Intern
+  getLabs: () => request("/intern/labs"),
+  getTaskByCode: (inviteCode) =>
+    request(`/intern/tasks/by-code/${encodeURIComponent(inviteCode)}`),
+  getMySessions: () => request("/intern/sessions"),
+  startSession: (taskId, internName) =>
+    request("/intern/sessions", {
+      method: "POST",
+      body: JSON.stringify({ task_id: taskId, intern_name: internName }),
+    }),
+  getSession: (sessionId) => request(`/intern/sessions/${sessionId}`),
+  sendChat: (sessionId, message) =>
+    request(`/intern/sessions/${sessionId}/chat`, {
+      method: "POST",
+      body: JSON.stringify({ message }),
+    }),
+  requestHint: (sessionId, level, code) =>
+    request(`/intern/sessions/${sessionId}/hint`, {
+      method: "POST",
+      body: JSON.stringify({ level, code }),
+    }),
+  submitCode: (sessionId, code, pasteEventsCount = 0) =>
+    request(`/intern/sessions/${sessionId}/submit`, {
+      method: "POST",
+      body: JSON.stringify({ code, paste_events_count: pasteEventsCount }),
+    }),
+  generateTargetedQA: (sessionId) =>
+    request(`/intern/sessions/${sessionId}/targeted-qa/generate`, {
+      method: "POST",
+    }),
+  submitTargetedQA: (sessionId, answers, pasteEventsCount = 0) =>
+    request(`/intern/sessions/${sessionId}/targeted-qa/submit`, {
+      method: "POST",
+      body: JSON.stringify({ answers, paste_events_count: pasteEventsCount }),
+    }),
+};

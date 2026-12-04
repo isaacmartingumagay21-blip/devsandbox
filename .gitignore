@@ -1,0 +1,16 @@
+.env
+.env.*
+!.env.example
+.idea/
+backend/.venv/
+backend/data/*.db
+backend/data/*.db-wal
+backend/data/*.db-shm
+backend/**/__pycache__/
+*.pyc
+frontend/node_modules/
+frontend/dist/
+docs/proposal.html
+docs/*.pdf
+.DS_Store
+Thumbs.db

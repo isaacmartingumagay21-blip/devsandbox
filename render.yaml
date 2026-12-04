@@ -1,0 +1,13 @@
+services:
+  - type: web
+    name: devsandbox
+    runtime: docker
+    plan: free
+    healthCheckPath: /health
+    envVars:
+      - key: DEEPSEEK_API_KEY
+        sync: false
+      - key: DEEPSEEK_BASE_URL
+        value: https://api.deepseek.com
+      - key: DEFAULT_BUDGET_CNY
+        value: "1.0"
