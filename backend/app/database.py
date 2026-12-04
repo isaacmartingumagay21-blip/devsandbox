@@ -192,6 +192,19 @@ CREATE TABLE IF NOT EXISTS token_ledger (
     saved_by_gate_tokens INTEGER NOT NULL DEFAULT 0,
     created_at TEXT NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS custom_labs (
+    id TEXT PRIMARY KEY,
+    title TEXT NOT NULL,
+    project_state TEXT NOT NULL,
+    brief TEXT NOT NULL,
+    incident_logs TEXT NOT NULL DEFAULT '',
+    starter_code TEXT NOT NULL,
+    test_harness_code TEXT NOT NULL,
+    reference_code TEXT NOT NULL DEFAULT '',
+    required_symbols_json TEXT NOT NULL DEFAULT '[]',
+    created_at TEXT NOT NULL
+);
 """
 
 DEFAULT_TASK_CONFIGS = [

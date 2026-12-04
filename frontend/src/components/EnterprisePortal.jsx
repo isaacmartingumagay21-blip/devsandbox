@@ -76,11 +76,27 @@ export default function EnterprisePortal({
   labs,
   isActive,
   onTaskCreatedAndLaunch,
+  onLabCreated,
   onShowToast,
 }) {
   const [subTab, setSubTab] = useState("publish"); // publish | review | norms
+  const [publishMode, setPublishMode] = useState("template"); // template | custom_lab
+  const [showAddNorm, setShowAddNorm] = useState(false);
   const [baselines, setBaselines] = useState([]);
   const [norms, setNorms] = useState([]);
+
+  // Custom project lab authoring state
+  const [customLabTitle, setCustomLabTitle] = useState("");
+  const [customLabState, setCustomLabState] = useState("unstarted");
+  const [customLabBrief, setCustomLabBrief] = useState("");
+  const [customLabLogs, setCustomLabLogs] = useState("");
+  const [customLabStarter, setCustomLabStarter] = useState(
+    'def calc_tiered_order(amount: float, coupon_off: float) -> float:\n    """计算优惠后实付金额，禁止出现负数资损与非法入参。"""\n    # TODO: 补充非法入参拦截与最低 0.0 元兜底逻辑\n    return amount - coupon_off\n'
+  );
+  const [customLabTests, setCustomLabTests] = useState(
+    'from candidate import calc_tiered_order\n\nassert calc_tiered_order(100.0, 20.0) == 80.0, "正常满减计算错误"\nassert calc_tiered_order(10.0, 50.0) == 0.0, "存在负实付资损漏洞！优惠后不能低于 0"\ntry:\n    calc_tiered_order(-5.0, 0.0)\n    raise AssertionError("负数订单金额应抛出 ValueError")\nexcept ValueError:\n    pass\n'
+  );
+  const [savingLab, setSavingLab] = useState(false);
 
   // Task Config state
   const [selectedBaselineId, setSelectedBaselineId] = useState("anti_loss");
@@ -278,10 +294,62 @@ export default function EnterprisePortal({
         `[${res.code}@${res.version}] 已脱敏 ${res.replacements_count} 处并入库${supMsg}`,
         "success"
       );
+      if (res.access_role === "all" && normRedline) {
+        setRedlines((prev) => (prev.includes(res.code) ? prev : [...prev, res.code]));
+      }
       setSanitizePreview(null);
+      setShowAddNorm(false);
       loadMetadata();
     } catch (err) {
       onShowToast?.(err.message, "error");
+    }
+  };
+
+  const fillCustomLabSample = () => {
+    setCustomLabTitle("企业级订单阶梯满减防负实付计价接口");
+    setCustomLabState("unstarted");
+    setCustomLabBrief(
+      "请完善 calc_tiered_order(amount, coupon_off) 计价接口：1) 禁止负金额或负优惠券抵扣（须抛出 ValueError）；2) 实付金额最低封底 0.00 元，严禁出现负金额资损并保留两位小数。"
+    );
+    setCustomLabLogs(
+      "[WARN] order-pricing: 线上监测到满 20 减 50 测试单出现 real_pay = -30.0 资损告警！"
+    );
+    setCustomLabStarter(
+      'def calc_tiered_order(amount: float, coupon_off: float) -> float:\n    """计算优惠后实付金额，禁止出现负数资损与非法入参。"""\n    # TODO: 补充非法入参拦截与最低 0.0 元兜底逻辑\n    return round(amount - coupon_off, 2)\n'
+    );
+    setCustomLabTests(
+      'from candidate import calc_tiered_order\n\nassert calc_tiered_order(100.0, 20.0) == 80.0, "正常满减计算错误"\nassert calc_tiered_order(10.0, 50.0) == 0.0, "出现负实付资损！实付不能小于 0"\ntry:\n    calc_tiered_order(-5.0, 0.0)\n    raise AssertionError("负数订单金额未抛出 ValueError")\nexcept ValueError:\n    pass\n'
+    );
+  };
+
+  const handleSaveCustomLab = async () => {
+    if (!customLabTitle.trim() || !customLabBrief.trim()) {
+      onShowToast?.("请填写自定义课题名称与不少于 10 字的业务需求说明。", "error");
+      return;
+    }
+    setSavingLab(true);
+    try {
+      const created = await api.createCustomLab({
+        title: customLabTitle.trim(),
+        project_state: customLabState,
+        brief: customLabBrief.trim(),
+        incident_logs: customLabLogs.trim(),
+        starter_code: customLabStarter,
+        test_harness_code: customLabTests,
+      });
+      await onLabCreated?.();
+      if (created?.lab?.id) {
+        setSelectedLabId(created.lab.id);
+      }
+      setPublishMode("template");
+      onShowToast?.(
+        `自定义课题「${created.lab.title}」已入库，可直接配置权重与红线并发布口令！`,
+        "success"
+      );
+    } catch (err) {
+      onShowToast?.(err.message, "error");
+    } finally {
+      setSavingLab(false);
     }
   };
 
@@ -379,217 +447,446 @@ export default function EnterprisePortal({
         </span>
       </div>
 
-      {/* ==================== TAB 1: PUBLISH TASK ==================== */}
+      {/* ==================== TAB 1: PUBLISH TASK + CUSTOM LAB AUTHORING ==================== */}
       {subTab === "publish" && (
         <div className="mx-auto max-w-6xl space-y-4">
           <div className="rounded-xl border border-neutral-200 bg-white p-6">
             <div className="flex flex-wrap items-center justify-between gap-3 border-b border-neutral-200 pb-4">
               <div>
-                <h2 className="text-base font-semibold text-neutral-900">发布实训 / 考核任务</h2>
+                <h2 className="text-base font-semibold text-neutral-900">
+                  发布实训 / 考核任务与自定义课题
+                </h2>
                 <p className="mt-1 text-xs text-neutral-600">
-                  选择课题、分配阶段评分权重与红线项，系统自动生成口令供实习生领取
+                  可直接使用内置黄金课题与模板快速发题，也可新建企业自有项目代码与断言测试脚本。
                 </p>
               </div>
-              <div className="flex flex-wrap items-center gap-1.5">
-                <span className="text-xs text-neutral-600">快速套用模板：</span>
-                {baselines.map((b) => (
-                  <button
-                    key={b.id}
-                    type="button"
-                    onClick={() => applyBaseline(b)}
-                    className={`rounded-lg border px-2.5 py-1 text-xs font-medium transition-colors ${
-                      selectedBaselineId === b.id
-                        ? "border-neutral-900 bg-neutral-900 text-white"
-                        : "border-neutral-200 bg-neutral-50 text-neutral-700 hover:bg-neutral-100"
-                    }`}
-                  >
-                    {b.name}
-                  </button>
-                ))}
+              <div className="flex flex-wrap items-center gap-1.5 rounded-lg border border-neutral-200 bg-neutral-100 p-1">
+                <button
+                  type="button"
+                  onClick={() => setPublishMode("template")}
+                  className={`rounded-md px-3 py-1.5 text-xs font-medium transition-colors ${
+                    publishMode === "template"
+                      ? "bg-white text-neutral-900 shadow-sm"
+                      : "text-neutral-600 hover:text-neutral-900"
+                  }`}
+                >
+                  选用课题发题（{labs.length}）
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setPublishMode("custom_lab")}
+                  className={`rounded-md px-3 py-1.5 text-xs font-medium transition-colors ${
+                    publishMode === "custom_lab"
+                      ? "bg-white text-neutral-900 shadow-sm"
+                      : "text-neutral-600 hover:text-neutral-900"
+                  }`}
+                >
+                  + 新建自定义项目课题
+                </button>
               </div>
             </div>
 
-            <div className="mt-5 grid grid-cols-1 gap-6 lg:grid-cols-12">
-              {/* Left Column: Task Definition & Budget */}
-              <div className="space-y-4 lg:col-span-6">
-                <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-                  <div>
-                    <label className="text-xs font-semibold text-neutral-800">选择课题</label>
-                    <select
-                      value={selectedLabId}
-                      onChange={(e) => setSelectedLabId(e.target.value)}
-                      className="mt-1 w-full rounded-lg border border-neutral-300 px-3 py-2 text-xs font-medium text-neutral-900"
-                    >
-                      {labs.map((l) => (
-                        <option key={l.id} value={l.id}>
-                          [{l.state_label}] {l.title}
-                        </option>
-                      ))}
-                    </select>
+            {publishMode === "custom_lab" ? (
+              <div className="mt-5 space-y-5">
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-neutral-200 bg-neutral-50 px-4 py-2.5 text-xs">
+                  <span className="text-neutral-700">
+                    上传您的业务需求、初始代码与 Python <span className="font-mono">assert</span> 验收脚本；学生提交后将在独立子进程中跑您的真实断言。
+                  </span>
+                  <button
+                    type="button"
+                    onClick={fillCustomLabSample}
+                    className="shrink-0 rounded-md border border-neutral-300 bg-white px-2.5 py-1 text-xs font-medium text-neutral-800 hover:bg-neutral-100"
+                  >
+                    填入示例自定义课题
+                  </button>
+                </div>
+
+                <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
+                  <div className="space-y-4 lg:col-span-5">
+                    <div>
+                      <label className="text-xs font-semibold text-neutral-800">
+                        自定义课题名称
+                      </label>
+                      <input
+                        type="text"
+                        value={customLabTitle}
+                        onChange={(e) => setCustomLabTitle(e.target.value)}
+                        placeholder="如：企业级订单阶梯满减防负实付计价接口"
+                        className="mt-1 w-full rounded-lg border border-neutral-300 px-3 py-2 text-xs text-neutral-900"
+                      />
+                    </div>
+                    <div>
+                      <label className="text-xs font-semibold text-neutral-800">
+                        研发阶段流水线形态（自适应 4/5 阶段）
+                      </label>
+                      <select
+                        value={customLabState}
+                        onChange={(e) => setCustomLabState(e.target.value)}
+                        className="mt-1 w-full rounded-lg border border-neutral-300 px-3 py-2 text-xs font-medium text-neutral-900"
+                      >
+                        <option value="unstarted">重构构建（从 0 到 1 需求澄清→架构→实现→压测→追问）</option>
+                        <option value="half_completed">增量开发（遗留解读→合规改造→安全压测→追问）</option>
+                        <option value="completed">故障排查（日志定位→最小修复→回归压测→追问）</option>
+                      </select>
+                    </div>
+                    <div>
+                      <label className="text-xs font-semibold text-neutral-800">
+                        工单业务需求说明（自动脱敏敏感信息）
+                      </label>
+                      <textarea
+                        rows={4}
+                        value={customLabBrief}
+                        onChange={(e) => setCustomLabBrief(e.target.value)}
+                        placeholder="描述实习生要完成的函数签名、业务规则、异常处理及边界要求..."
+                        className="mt-1 w-full rounded-lg border border-neutral-300 p-2.5 text-xs leading-relaxed text-neutral-900"
+                      />
+                    </div>
+                    <div>
+                      <label className="text-xs font-semibold text-neutral-800">
+                        线上告警日志或上下文（可选）
+                      </label>
+                      <textarea
+                        rows={3}
+                        value={customLabLogs}
+                        onChange={(e) => setCustomLabLogs(e.target.value)}
+                        placeholder="[WARN] 可贴入脱敏后的故障日志，供实习生第一步排障..."
+                        className="mt-1 w-full rounded-lg border border-neutral-300 p-2.5 font-mono text-xs leading-relaxed text-neutral-900"
+                      />
+                    </div>
                   </div>
 
-                  <div>
-                    <label className="text-xs font-semibold text-neutral-800">任务模式</label>
-                    <select
-                      value={mode}
-                      onChange={(e) => setMode(e.target.value)}
-                      className="mt-1 w-full rounded-lg border border-neutral-300 px-3 py-2 text-xs font-medium text-neutral-900"
-                    >
-                      <option value="training">训练模式（允许渐进提示与参考对比）</option>
-                      <option value="exam">正式考核（闭卷锁提示 + 粘贴监测）</option>
-                    </select>
+                  <div className="space-y-4 lg:col-span-7">
+                    <div>
+                      <div className="mb-1 flex items-center justify-between text-xs">
+                        <label className="font-semibold text-neutral-800">
+                          初始项目代码（<span className="font-mono">candidate.py</span>）
+                        </label>
+                        <span className="text-xs text-neutral-500">实习生进入后在此代码基础上作答</span>
+                      </div>
+                      <textarea
+                        rows={6}
+                        value={customLabStarter}
+                        onChange={(e) => setCustomLabStarter(e.target.value)}
+                        className="w-full rounded-lg border border-neutral-300 bg-neutral-950 p-3 font-mono text-xs leading-relaxed text-neutral-100"
+                      />
+                    </div>
+                    <div>
+                      <div className="mb-1 flex items-center justify-between text-xs">
+                        <label className="font-semibold text-neutral-800">
+                          隔离沙盒验收断言脚本（<span className="font-mono">custom_tests.py</span>）
+                        </label>
+                        <span className="text-xs text-neutral-500">须经 0 词元安全门禁检验，支持标准 assert</span>
+                      </div>
+                      <textarea
+                        rows={8}
+                        value={customLabTests}
+                        onChange={(e) => setCustomLabTests(e.target.value)}
+                        className="w-full rounded-lg border border-neutral-300 bg-neutral-950 p-3 font-mono text-xs leading-relaxed text-emerald-300"
+                      />
+                    </div>
                   </div>
                 </div>
 
-                <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
-                  <div>
-                    <label className="text-xs font-semibold text-neutral-800">
-                      任务名称（可选）
-                    </label>
-                    <input
-                      type="text"
-                      value={customTitle}
-                      onChange={(e) => setCustomTitle(e.target.value)}
-                      placeholder="留空按课题与模式命名"
-                      className="mt-1 w-full rounded-lg border border-neutral-300 px-3 py-2 text-xs text-neutral-900"
-                    />
-                  </div>
-                  <div>
-                    <label className="text-xs font-semibold text-neutral-800">交付及格线</label>
-                    <input
-                      type="number"
-                      min="40"
-                      max="99"
-                      value={passScore}
-                      onChange={(e) => setPassScore(e.target.value)}
-                      className="mt-1 w-full rounded-lg border border-neutral-300 px-3 py-2 text-xs text-neutral-900"
-                    />
-                  </div>
-                  <div>
-                    <label className="text-xs font-semibold text-neutral-800">
-                      单人推理预算上限 (¥)
-                    </label>
-                    <input
-                      type="number"
-                      step="0.1"
-                      min="0.1"
-                      max="20"
-                      value={budgetCny}
-                      onChange={(e) => setBudgetCny(e.target.value)}
-                      className="mt-1 w-full rounded-lg border border-neutral-300 px-3 py-2 text-xs text-neutral-900"
-                    />
-                  </div>
-                </div>
-
-                <div>
-                  <label className="text-xs font-semibold text-neutral-800">
-                    补充业务背景（可选）
-                  </label>
-                  <textarea
-                    rows={4}
-                    value={customBrief}
-                    onChange={(e) => setCustomBrief(e.target.value)}
-                    placeholder="例如：本工单对应双十二大促核心券包接口，严禁超卖与明文打印客户号码..."
-                    className="mt-1 w-full rounded-lg border border-neutral-300 p-2.5 text-xs leading-relaxed text-neutral-900"
-                  />
+                <div className="flex items-center justify-end gap-3 border-t border-neutral-200 pt-4">
+                  <button
+                    type="button"
+                    onClick={() => setPublishMode("template")}
+                    className="rounded-lg border border-neutral-300 bg-white px-4 py-2 text-xs font-medium text-neutral-700 hover:bg-neutral-50"
+                  >
+                    返回选用课题
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleSaveCustomLab}
+                    disabled={savingLab}
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-neutral-900 px-5 py-2.5 text-xs font-semibold text-white transition-colors hover:bg-neutral-800 disabled:opacity-60"
+                  >
+                    <PlusCircle className="h-4 w-4" strokeWidth={1.6} />
+                    {savingLab ? "检验入库中..." : "保存自定义课题并前往生成口令"}
+                  </button>
                 </div>
               </div>
-
-              {/* Right Column: Weights & Redlines */}
-              <div className="space-y-4 lg:col-span-6">
-                <div className="rounded-lg border border-neutral-200 bg-neutral-50 p-4">
-                  <div className="mb-2.5 flex items-center justify-between text-xs">
-                    <span className="font-semibold text-neutral-800">
-                      阶段评分权重（合计须等于 100%）
-                    </span>
-                    <span
-                      className={`font-mono font-semibold tabular-nums ${
-                        Math.abs(weightSum - 100) <= 0.5 ? "text-emerald-700" : "text-red-700"
+            ) : (
+              <>
+                <div className="mt-4 flex flex-wrap items-center justify-end gap-1.5">
+                  <span className="text-xs text-neutral-600">快速套用行业基线模板：</span>
+                  {baselines.map((b) => (
+                    <button
+                      key={b.id}
+                      type="button"
+                      onClick={() => applyBaseline(b)}
+                      className={`rounded-lg border px-2.5 py-1 text-xs font-medium transition-colors ${
+                        selectedBaselineId === b.id
+                          ? "border-neutral-900 bg-neutral-900 text-white"
+                          : "border-neutral-200 bg-neutral-50 text-neutral-700 hover:bg-neutral-100"
                       }`}
                     >
-                      当前合计：{weightSum}%
-                    </span>
-                  </div>
-                  <div className="space-y-2.5">
-                    {Object.entries(weights).map(([stage, val]) => (
-                      <div key={stage} className="flex items-center gap-3 text-xs">
-                        <span className="w-44 truncate font-medium text-neutral-800">{stage}</span>
+                      {b.name}
+                    </button>
+                  ))}
+                </div>
+
+                <div className="mt-4 grid grid-cols-1 gap-6 lg:grid-cols-12">
+                  {/* Left Column: Task Definition & Budget */}
+                  <div className="space-y-4 lg:col-span-6">
+                    <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                      <div>
+                        <label className="text-xs font-semibold text-neutral-800">选择课题</label>
+                        <select
+                          value={selectedLabId}
+                          onChange={(e) => setSelectedLabId(e.target.value)}
+                          className="mt-1 w-full rounded-lg border border-neutral-300 px-3 py-2 text-xs font-medium text-neutral-900"
+                        >
+                          {labs.map((l) => (
+                            <option key={l.id} value={l.id}>
+                              [{l.is_custom ? "自定义课题 · " : ""}{l.state_label}] {l.title}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+
+                      <div>
+                        <label className="text-xs font-semibold text-neutral-800">任务模式</label>
+                        <select
+                          value={mode}
+                          onChange={(e) => setMode(e.target.value)}
+                          className="mt-1 w-full rounded-lg border border-neutral-300 px-3 py-2 text-xs font-medium text-neutral-900"
+                        >
+                          <option value="training">训练模式（允许渐进提示与参考对比）</option>
+                          <option value="exam">正式考核（闭卷锁提示 + 粘贴监测）</option>
+                        </select>
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+                      <div>
+                        <label className="text-xs font-semibold text-neutral-800">
+                          任务名称（可选）
+                        </label>
                         <input
-                          type="range"
-                          min="0"
-                          max="80"
-                          value={val}
-                          onChange={(e) => handleWeightChange(stage, e.target.value)}
-                          className="flex-1 accent-neutral-900"
+                          type="text"
+                          value={customTitle}
+                          onChange={(e) => setCustomTitle(e.target.value)}
+                          placeholder="留空按课题与模式命名"
+                          className="mt-1 w-full rounded-lg border border-neutral-300 px-3 py-2 text-xs text-neutral-900"
                         />
-                        <span className="w-10 text-right font-mono font-semibold tabular-nums text-neutral-900">
-                          {val}%
+                      </div>
+                      <div>
+                        <label className="text-xs font-semibold text-neutral-800">交付及格线</label>
+                        <input
+                          type="number"
+                          min="40"
+                          max="99"
+                          value={passScore}
+                          onChange={(e) => setPassScore(e.target.value)}
+                          className="mt-1 w-full rounded-lg border border-neutral-300 px-3 py-2 text-xs text-neutral-900"
+                        />
+                      </div>
+                      <div>
+                        <label className="text-xs font-semibold text-neutral-800">
+                          单人推理预算上限 (¥)
+                        </label>
+                        <input
+                          type="number"
+                          step="0.1"
+                          min="0.1"
+                          max="20"
+                          value={budgetCny}
+                          onChange={(e) => setBudgetCny(e.target.value)}
+                          className="mt-1 w-full rounded-lg border border-neutral-300 px-3 py-2 text-xs text-neutral-900"
+                        />
+                      </div>
+                    </div>
+
+                    <div>
+                      <label className="text-xs font-semibold text-neutral-800">
+                        补充业务背景（可选）
+                      </label>
+                      <textarea
+                        rows={4}
+                        value={customBrief}
+                        onChange={(e) => setCustomBrief(e.target.value)}
+                        placeholder="例如：本工单对应双十二大促核心券包接口，严禁超卖与明文打印客户号码..."
+                        className="mt-1 w-full rounded-lg border border-neutral-300 p-2.5 text-xs leading-relaxed text-neutral-900"
+                      />
+                    </div>
+                  </div>
+
+                  {/* Right Column: Weights & Redlines + On-Demand Custom Norm Drawer */}
+                  <div className="space-y-4 lg:col-span-6">
+                    <div className="rounded-lg border border-neutral-200 bg-neutral-50 p-4">
+                      <div className="mb-2.5 flex items-center justify-between text-xs">
+                        <span className="font-semibold text-neutral-800">
+                          阶段评分权重（合计须等于 100%）
+                        </span>
+                        <span
+                          className={`font-mono font-semibold tabular-nums ${
+                            Math.abs(weightSum - 100) <= 0.5 ? "text-emerald-700" : "text-red-700"
+                          }`}
+                        >
+                          当前合计：{weightSum}%
                         </span>
                       </div>
-                    ))}
-                  </div>
-                </div>
-
-                <div>
-                  <div className="mb-2 flex items-center justify-between text-xs">
-                    <span className="font-semibold text-neutral-800">
-                      交付红线一票否决项（命中即阻断交付）
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => setSubTab("norms")}
-                      className="text-neutral-600 underline hover:text-neutral-900"
-                    >
-                      前往“工程记忆演进流”新增红线
-                    </button>
-                  </div>
-                  <div className="flex flex-wrap gap-2">
-                    {norms
-                      .filter((n) => n.is_redline && n.status !== "superseded" && n.access_role !== "enterprise_only")
-                      .map((n) => {
-                        const checked = redlines.includes(n.code);
-                        return (
-                          <label
-                            key={n.code}
-                            className={`inline-flex cursor-pointer items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs ${
-                              checked
-                                ? "border-red-300 bg-red-50 font-semibold text-red-900"
-                                : "border-neutral-200 bg-white text-neutral-700"
-                            }`}
-                          >
+                      <div className="space-y-2.5">
+                        {Object.entries(weights).map(([stage, val]) => (
+                          <div key={stage} className="flex items-center gap-3 text-xs">
+                            <span className="w-44 truncate font-medium text-neutral-800">{stage}</span>
                             <input
-                              type="checkbox"
-                              checked={checked}
-                              onChange={() =>
-                                setRedlines((prev) =>
-                                  prev.includes(n.code)
-                                    ? prev.filter((c) => c !== n.code)
-                                    : [...prev, n.code]
-                                )
-                              }
+                              type="range"
+                              min="0"
+                              max="80"
+                              value={val}
+                              onChange={(e) => handleWeightChange(stage, e.target.value)}
+                              className="flex-1 accent-neutral-900"
                             />
-                            <span>
-                              [<span className="font-mono">{n.code}</span>] {n.title}
+                            <span className="w-10 text-right font-mono font-semibold tabular-nums text-neutral-900">
+                              {val}%
                             </span>
-                          </label>
-                        );
-                      })}
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+
+                    <div>
+                      <div className="mb-2 flex items-center justify-between text-xs">
+                        <span className="font-semibold text-neutral-800">
+                          交付红线一票否决项（命中即阻断交付）
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => setShowAddNorm((v) => !v)}
+                          className="rounded border border-neutral-300 bg-white px-2 py-0.5 text-xs font-medium text-neutral-800 hover:bg-neutral-50"
+                        >
+                          {showAddNorm ? "收起自定义红线面板" : "+ 新增自定义红线"}
+                        </button>
+                      </div>
+                      <div className="flex flex-wrap gap-2">
+                        {norms
+                          .filter((n) => n.is_redline && n.status !== "superseded" && n.access_role !== "enterprise_only")
+                          .map((n) => {
+                            const checked = redlines.includes(n.code);
+                            return (
+                              <label
+                                key={n.code}
+                                className={`inline-flex cursor-pointer items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs ${
+                                  checked
+                                    ? "border-red-300 bg-red-50 font-semibold text-red-900"
+                                    : "border-neutral-200 bg-white text-neutral-700"
+                                }`}
+                              >
+                                <input
+                                  type="checkbox"
+                                  checked={checked}
+                                  onChange={() =>
+                                    setRedlines((prev) =>
+                                      prev.includes(n.code)
+                                        ? prev.filter((c) => c !== n.code)
+                                        : [...prev, n.code]
+                                    )
+                                  }
+                                />
+                                <span>
+                                  [<span className="font-mono">{n.code}</span>] {n.title}
+                                </span>
+                              </label>
+                            );
+                          })}
+                      </div>
+
+                      {/* On-Demand Collapsible Enterprise Redline / Norm Drawer */}
+                      {showAddNorm && (
+                        <div className="mt-3 space-y-3 rounded-xl border border-neutral-300 bg-neutral-50 p-4 text-xs">
+                          <div className="flex items-center justify-between">
+                            <span className="flex items-center gap-1.5 font-semibold text-neutral-900">
+                              <ShieldCheck className="h-4 w-4 text-emerald-600" strokeWidth={1.6} />
+                              新增企业自定义红线（自动脱敏 + 冲突检测归并）
+                            </span>
+                            <span className="text-xs text-neutral-500">入库后自动勾选至本任务</span>
+                          </div>
+                          <div className="grid grid-cols-2 gap-2">
+                            <input
+                              type="text"
+                              value={normCode}
+                              onChange={(e) => setNormCode(e.target.value)}
+                              placeholder="编号如 CUSTOM-01"
+                              className="rounded-lg border border-neutral-300 bg-white px-2.5 py-1.5 font-mono text-neutral-900"
+                            />
+                            <input
+                              type="text"
+                              value={normTitle}
+                              onChange={(e) => setNormTitle(e.target.value)}
+                              placeholder="规范标题"
+                              className="rounded-lg border border-neutral-300 bg-white px-2.5 py-1.5 text-neutral-900"
+                            />
+                          </div>
+                          <textarea
+                            rows={2}
+                            value={normContent}
+                            onChange={(e) => setNormContent(e.target.value)}
+                            className="w-full rounded-lg border border-neutral-300 bg-white p-2 text-xs leading-relaxed text-neutral-900"
+                          />
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <label className="inline-flex items-center gap-1.5 font-medium text-neutral-800">
+                              <input
+                                type="checkbox"
+                                checked={normRedline}
+                                onChange={(e) => setNormRedline(e.target.checked)}
+                              />
+                              设为交付红线
+                            </label>
+                            <select
+                              value={normAccessRole}
+                              onChange={(e) => setNormAccessRole(e.target.value)}
+                              className="rounded-lg border border-neutral-300 bg-white px-2.5 py-1 text-xs text-neutral-900"
+                            >
+                              <option value="all">全员可见（all）</option>
+                              <option value="enterprise_only">仅主管可见（enterprise_only）</option>
+                            </select>
+                          </div>
+                          <div className="flex gap-2">
+                            <button
+                              type="button"
+                              onClick={handlePreviewSanitize}
+                              className="flex-1 rounded-lg border border-neutral-300 bg-white px-3 py-1.5 font-semibold text-neutral-800 hover:bg-neutral-100"
+                            >
+                              预检脱敏与冲突
+                            </button>
+                            <button
+                              type="button"
+                              onClick={handleSaveCustomNorm}
+                              className="flex-1 rounded-lg bg-neutral-900 px-3 py-1.5 font-semibold text-white hover:bg-neutral-800"
+                            >
+                              脱敏入库并生效
+                            </button>
+                          </div>
+                          {sanitizePreview && (
+                            <div className="space-y-1 rounded-lg border border-neutral-200 bg-white p-2.5">
+                              <div className="font-semibold text-neutral-900">
+                                冲突检测：{sanitizePreview.action === "add" ? "新增 v1.0" : `修订归并 -> ${sanitizePreview.next_version}`}（已脱敏 {sanitizePreview.replacements_count} 处）
+                              </div>
+                              <p className="text-neutral-700">{renderInlineCode(sanitizePreview.reason)}</p>
+                              <p className="font-mono text-neutral-800">{sanitizePreview.sanitized_text}</p>
+                            </div>
+                          )}
+                        </div>
+                      )}
+                    </div>
                   </div>
                 </div>
-              </div>
-            </div>
 
-            <div className="mt-5 flex items-center justify-end gap-3 border-t border-neutral-200 pt-4">
-              <button
-                type="button"
-                onClick={handlePublishTask}
-                disabled={creating}
-                className="inline-flex items-center gap-1.5 rounded-lg bg-neutral-900 px-5 py-2.5 text-xs font-semibold text-white transition-colors hover:bg-neutral-800 disabled:opacity-60"
-              >
-                <PlusCircle className="h-4 w-4" strokeWidth={1.6} />
-                {creating ? "创建中..." : "发布任务并生成口令"}
-              </button>
-            </div>
+                <div className="mt-5 flex items-center justify-end gap-3 border-t border-neutral-200 pt-4">
+                  <button
+                    type="button"
+                    onClick={handlePublishTask}
+                    disabled={creating}
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-neutral-900 px-5 py-2.5 text-xs font-semibold text-white transition-colors hover:bg-neutral-800 disabled:opacity-60"
+                  >
+                    <PlusCircle className="h-4 w-4" strokeWidth={1.6} />
+                    {creating ? "创建中..." : "发布任务并生成口令"}
+                  </button>
+                </div>
+              </>
+            )}
           </div>
 
           {lastCreatedTask && (
@@ -1193,142 +1490,8 @@ export default function EnterprisePortal({
             </div>
           </div>
 
-          {/* Row 3: Norm Conflict Gateway (Left) + Real-time Episodic Stream (Right) */}
+          {/* Row 3: Pure Read-Only Memory Ledger (Episodic Stream + Norm Version Ledger) */}
           <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
-            <div className="space-y-3.5 rounded-xl border border-neutral-200 bg-white p-5">
-              <h3 className="flex items-center gap-1.5 text-[15px] font-semibold text-neutral-900">
-                <ShieldCheck className="h-4 w-4 text-emerald-600" strokeWidth={1.6} />
-                写入企业规范（自动脱敏 + 冲突检测归并）
-              </h3>
-              <p className="text-xs leading-relaxed text-neutral-600">
-                写入前自动清洗密钥/手机号/内网地址，检测冲突并保留旧版作溯源；后端按角色过滤 <code>enterprise_only</code> 高密规范。
-              </p>
-
-              <div className="grid grid-cols-2 gap-2.5 text-xs">
-                <input
-                  type="text"
-                  value={normCode}
-                  onChange={(e) => setNormCode(e.target.value)}
-                  placeholder="规范编号如 CUSTOM-01"
-                  className="rounded-lg border border-neutral-300 px-3 py-2 font-mono text-neutral-900"
-                />
-                <input
-                  type="text"
-                  value={normTitle}
-                  onChange={(e) => setNormTitle(e.target.value)}
-                  placeholder="规范标题"
-                  className="rounded-lg border border-neutral-300 px-3 py-2 text-neutral-900"
-                />
-              </div>
-
-              <textarea
-                rows={3}
-                value={normContent}
-                onChange={(e) => setNormContent(e.target.value)}
-                className="w-full rounded-lg border border-neutral-300 p-3 text-xs leading-relaxed text-neutral-900"
-              />
-
-              <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-                <label className="inline-flex items-center gap-2 font-medium text-neutral-800">
-                  <input
-                    type="checkbox"
-                    checked={normRedline}
-                    onChange={(e) => setNormRedline(e.target.checked)}
-                  />
-                  设为交付红线
-                </label>
-                <select
-                  value={normAccessRole}
-                  onChange={(e) => setNormAccessRole(e.target.value)}
-                  className="rounded-lg border border-neutral-300 px-3 py-1.5 text-xs text-neutral-900"
-                >
-                  <option value="all">全员可见（all）</option>
-                  <option value="enterprise_only">仅主管可见（enterprise_only）</option>
-                </select>
-              </div>
-
-              <div className="flex gap-2.5">
-                <button
-                  type="button"
-                  onClick={handlePreviewSanitize}
-                  className="flex-1 rounded-lg border border-neutral-300 px-3 py-2 text-xs font-semibold text-neutral-800 hover:bg-neutral-50"
-                >
-                  预检脱敏与冲突
-                </button>
-                <button
-                  type="button"
-                  onClick={handleSaveCustomNorm}
-                  className="flex-1 rounded-lg bg-neutral-900 px-3 py-2 text-xs font-semibold text-white hover:bg-neutral-800"
-                >
-                  脱敏并归并入库
-                </button>
-              </div>
-
-              {sanitizePreview && (
-                <div className="space-y-1.5 rounded-lg border border-neutral-200 bg-neutral-50 p-3 text-xs">
-                  <div className="font-semibold text-neutral-900">
-                    冲突检测判定：
-                    {sanitizePreview.action === "add"
-                      ? "新增 v1.0"
-                      : sanitizePreview.action === "revise"
-                      ? `同编号修订 -> ${sanitizePreview.next_version}`
-                      : `规则冲突废止旧版 -> ${sanitizePreview.next_version}`}
-                  </div>
-                  <p className="text-neutral-700">{renderInlineCode(sanitizePreview.reason)}</p>
-                  <div className="font-medium text-emerald-800">
-                    脱敏拦截 {sanitizePreview.replacements_count} 处敏感信息：
-                  </div>
-                  <p className="font-mono text-xs text-neutral-800">
-                    {sanitizePreview.sanitized_text}
-                  </p>
-                </div>
-              )}
-
-              <details className="rounded-lg border border-neutral-200 bg-neutral-50 p-3 text-xs">
-                <summary className="cursor-pointer font-medium text-neutral-800">
-                  查看规范库全量版本（{(memoryOverview.episodic_norms?.length || norms.length)} 条，含已废止与仅主管可见）
-                </summary>
-                <div className="mt-2.5 max-h-60 space-y-2 overflow-y-auto pr-1">
-                  {(memoryOverview.episodic_norms?.length ? memoryOverview.episodic_norms : norms).map((n) => (
-                    <div
-                      key={n.id}
-                      className={`rounded-lg border p-3 ${
-                        n.status === "superseded"
-                          ? "border-neutral-200 bg-neutral-100 opacity-80"
-                          : "border-neutral-200 bg-white"
-                      }`}
-                    >
-                      <div className="flex flex-wrap items-center justify-between gap-1.5">
-                        <span className="font-semibold text-neutral-900">
-                          <span className="mr-1.5 font-mono">[{n.code}@{n.version || "v1.0"}]</span>
-                          {n.title}
-                        </span>
-                        <div className="flex items-center gap-1.5">
-                          {n.access_role === "enterprise_only" && (
-                            <span className="rounded bg-amber-100 px-2 py-0.5 text-xs font-medium text-amber-900">
-                              仅主管
-                            </span>
-                          )}
-                          <span
-                            className={`rounded px-2 py-0.5 text-xs font-medium ${
-                              n.status === "superseded"
-                                ? "bg-neutral-200 text-neutral-700"
-                                : n.is_redline
-                                ? "bg-red-100 text-red-700"
-                                : "bg-emerald-50 text-emerald-700"
-                            }`}
-                          >
-                            {n.status === "superseded" ? "已废止" : n.is_redline ? "现行红线" : "现行"}
-                          </span>
-                        </div>
-                      </div>
-                      <p className="mt-1.5 text-xs leading-relaxed text-neutral-700">{renderInlineCode(n.content)}</p>
-                    </div>
-                  ))}
-                </div>
-              </details>
-            </div>
-
             <div className="rounded-xl border border-neutral-200 bg-white p-5">
               <div className="mb-3 flex items-center justify-between">
                 <h3 className="text-[15px] font-semibold text-neutral-900">
@@ -1386,6 +1549,56 @@ export default function EnterprisePortal({
                     </div>
                   );
                 })}
+              </div>
+            </div>
+
+            <div className="rounded-xl border border-neutral-200 bg-white p-5">
+              <div className="mb-3 flex items-center justify-between">
+                <h3 className="flex items-center gap-1.5 text-[15px] font-semibold text-neutral-900">
+                  <ShieldCheck className="h-4 w-4 text-emerald-600" strokeWidth={1.6} />
+                  企业规范版本演进台账（{(memoryOverview.episodic_norms?.length || norms.length)} 条）
+                </h3>
+                <span className="text-xs text-neutral-600">含已废止与仅主管可见</span>
+              </div>
+              <div className="max-h-[460px] space-y-2.5 overflow-y-auto pr-1">
+                {(memoryOverview.episodic_norms?.length ? memoryOverview.episodic_norms : norms).map((n) => (
+                  <div
+                    key={n.id}
+                    className={`rounded-lg border p-3.5 ${
+                      n.status === "superseded"
+                        ? "border-neutral-200 bg-neutral-100 opacity-80"
+                        : "border-neutral-200 bg-neutral-50"
+                    }`}
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-1.5">
+                      <span className="text-xs font-semibold text-neutral-900">
+                        <span className="mr-1.5 font-mono">[{n.code}@{n.version || "v1.0"}]</span>
+                        {n.title}
+                      </span>
+                      <div className="flex items-center gap-1.5">
+                        {n.access_role === "enterprise_only" && (
+                          <span className="rounded bg-amber-100 px-2 py-0.5 text-xs font-medium text-amber-900">
+                            仅主管
+                          </span>
+                        )}
+                        <span
+                          className={`rounded px-2 py-0.5 text-xs font-medium ${
+                            n.status === "superseded"
+                              ? "bg-neutral-200 text-neutral-700"
+                              : n.is_redline
+                              ? "bg-red-100 text-red-700"
+                              : "bg-emerald-50 text-emerald-700"
+                          }`}
+                        >
+                          {n.status === "superseded" ? "已废止" : n.is_redline ? "现行红线" : "现行"}
+                        </span>
+                      </div>
+                    </div>
+                    <p className="mt-1.5 text-xs leading-relaxed text-neutral-700">
+                      {renderInlineCode(n.content)}
+                    </p>
+                  </div>
+                ))}
               </div>
             </div>
           </div>

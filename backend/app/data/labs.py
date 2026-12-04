@@ -1,6 +1,7 @@
 """Three Tri-State Golden Labs with adaptive dynamic pipelines and verified reference fixes."""
 
-from typing import Dict, List
+import json
+from typing import Dict, List, Optional
 
 PROJECT_STATE_PIPELINES: Dict[str, Dict] = {
     "completed": {
@@ -540,3 +541,67 @@ class RefundPolicyService:
 ''',
     },
 }
+
+
+def _row_to_lab_dict(row: Dict) -> Dict:
+    """Map a persisted custom_labs SQLite row into the standard GOLDEN_LABS contract."""
+    pipe = PROJECT_STATE_PIPELINES.get(row["project_state"], PROJECT_STATE_PIPELINES["unstarted"])
+    return {
+        "id": row["id"],
+        "title": row["title"],
+        "project_state": row["project_state"],
+        "state_label": pipe["state_label"],
+        "pipeline_stages": pipe["stages"],
+        "default_weights": pipe["default_weights"],
+        "required_symbols": json.loads(row.get("required_symbols_json") or "[]"),
+        "brief": row["brief"],
+        "incident_logs": row.get("incident_logs") or "（企业自定义课题 · 请结合工单说明与验收断言排查实现）",
+        "hidden_requirements": [
+            "须严格满足企业自定义验收测试脚本中的边界与异常契约",
+            "禁止硬编码密钥、危险系统调用或破坏要求的接口签名",
+        ],
+        "pm_incident_event": None,
+        "starter_code": row["starter_code"],
+        "project_files": [
+            {
+                "path": "candidate.py",
+                "editable": True,
+                "content": row["starter_code"],
+            }
+        ],
+        "reference_code": row.get("reference_code") or "",
+        "test_harness_code": row["test_harness_code"],
+        "is_custom": True,
+    }
+
+
+def get_all_labs_dict() -> Dict[str, Dict]:
+    """Return built-in GOLDEN_LABS merged with custom enterprise labs."""
+    labs: Dict[str, Dict] = dict(GOLDEN_LABS)
+    try:
+        from app.database import db_session
+
+        with db_session() as conn:
+            rows = conn.execute("SELECT * FROM custom_labs ORDER BY created_at DESC").fetchall()
+        for r in rows:
+            item = _row_to_lab_dict(dict(r))
+            labs[item["id"]] = item
+    except Exception:
+        pass
+    return labs
+
+
+def get_lab_by_id(lab_id: str) -> Optional[Dict]:
+    """Lookup either a built-in golden lab or a persisted custom enterprise lab."""
+    if lab_id in GOLDEN_LABS:
+        return GOLDEN_LABS[lab_id]
+    try:
+        from app.database import db_session
+
+        with db_session() as conn:
+            row = conn.execute("SELECT * FROM custom_labs WHERE id = ?", (lab_id,)).fetchone()
+        if row:
+            return _row_to_lab_dict(dict(row))
+    except Exception:
+        pass
+    return None

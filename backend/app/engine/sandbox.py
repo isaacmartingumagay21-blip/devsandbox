@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Dict
 
 from app.config import ISOLATION_LABEL, SANDBOX_TIMEOUT_SEC
+from app.data.labs import get_lab_by_id
 
 LAB1_HARNESS = r'''
 import json
@@ -255,24 +256,68 @@ HARNESS_BY_LAB = {
     "lab_ratelimit_api": (LAB3_HARNESS, False),
 }
 
+CUSTOM_WRAPPER_HARNESS = r'''
+import json
+import os
+import sys
+import time
+
+if len(sys.argv) > 1:
+    os.environ["LAB_DB_PATH"] = sys.argv[1]
+
+t0 = time.perf_counter()
+passed = False
+err_msg = ""
+
+try:
+    import custom_tests  # noqa: F401
+    passed = True
+except AssertionError as exc:
+    err_msg = str(exc) or "断言条件未满足，请检查返回值与边界逻辑"
+except Exception as exc:
+    err_msg = f"{type(exc).__name__}: {exc}"
+
+elapsed_ms = int((time.perf_counter() - t0) * 1000)
+if passed:
+    stdout = f"[PASS] 企业自定义验收测试全部通过（耗时 {elapsed_ms}ms）。"
+else:
+    stdout = f"[FAIL] 企业自定义验收断言未通过：{err_msg}（耗时 {elapsed_ms}ms）。"
+
+print(json.dumps({
+    "passed": passed,
+    "elapsed_ms": elapsed_ms,
+    "detected_rule_codes": [] if passed else ["CUSTOM-ASSERT"],
+    "stdout": stdout,
+}, ensure_ascii=False))
+'''
+
 
 def run_isolated_harness(lab_id: str, candidate_code: str) -> Dict:
     """Execute candidate code inside an isolated temp directory with 5s timeout."""
-    if lab_id not in HARNESS_BY_LAB:
-        return {
-            "passed": False,
-            "isolation_label": ISOLATION_LABEL,
-            "detected_rule_codes": ["LAB-UNKNOWN"],
-            "elapsed_ms": 0,
-            "stdout": f"[FAIL] 未知实验靶场 ID: {lab_id}",
-        }
+    custom_tests_src = None
+    if lab_id in HARNESS_BY_LAB:
+        harness_src, needs_db = HARNESS_BY_LAB[lab_id]
+    else:
+        custom_lab = get_lab_by_id(lab_id)
+        if not custom_lab or not custom_lab.get("test_harness_code"):
+            return {
+                "passed": False,
+                "isolation_label": ISOLATION_LABEL,
+                "detected_rule_codes": ["LAB-UNKNOWN"],
+                "elapsed_ms": 0,
+                "stdout": f"[FAIL] 未知实验靶场 ID: {lab_id}",
+            }
+        harness_src = CUSTOM_WRAPPER_HARNESS
+        needs_db = True
+        custom_tests_src = custom_lab["test_harness_code"]
 
-    harness_src, needs_db = HARNESS_BY_LAB[lab_id]
     t0 = time.perf_counter()
 
     with tempfile.TemporaryDirectory(prefix="devsandbox_run_") as tmpdir:
         tmp = Path(tmpdir)
         (tmp / "candidate.py").write_text(candidate_code, encoding="utf-8")
+        if custom_tests_src is not None:
+            (tmp / "custom_tests.py").write_text(custom_tests_src, encoding="utf-8")
         (tmp / "harness.py").write_text(harness_src, encoding="utf-8")
         cmd = [sys.executable, str(tmp / "harness.py")]
         if needs_db:

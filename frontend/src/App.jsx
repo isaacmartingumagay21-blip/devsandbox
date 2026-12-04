@@ -278,6 +278,7 @@ export default function App() {
                 labs={labs}
                 isActive={activeTab === "enterprise"}
                 onTaskCreatedAndLaunch={handleTaskCreated}
+                onLabCreated={loadWorkspaceData}
                 onShowToast={showToast}
               />
             </div>

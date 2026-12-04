@@ -85,3 +85,14 @@ class TargetedQASubmitRequest(BaseModel):
 class StageDeliverableRequest(BaseModel):
     stage_name: str = Field(..., min_length=1)
     content: str = Field(..., min_length=10)
+
+
+class CreateCustomLabRequest(BaseModel):
+    title: str = Field(..., min_length=2, max_length=80)
+    project_state: str = Field(default="unstarted", pattern="^(completed|half_completed|unstarted)$")
+    brief: str = Field(..., min_length=10)
+    incident_logs: str = ""
+    starter_code: str = Field(..., min_length=5)
+    test_harness_code: str = Field(..., min_length=5)
+    reference_code: str = ""
+    required_symbols: Optional[List[str]] = None

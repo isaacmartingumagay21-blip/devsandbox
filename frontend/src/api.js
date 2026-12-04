@@ -88,6 +88,11 @@ export const api = {
       method: "POST",
     }),
   getTasks: () => request("/enterprise/tasks"),
+  createCustomLab: (payload) =>
+    request("/enterprise/labs", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
   createTask: (payload) =>
     request("/enterprise/tasks", {
       method: "POST",

@@ -1,5 +1,6 @@
 """Enterprise management, baseline config, 3-minute supervisor review, and ROI telemetry endpoints."""
 
+import ast
 import json
 import uuid
 from typing import Dict, List
@@ -8,7 +9,7 @@ from fastapi import APIRouter, Depends, HTTPException
 
 from app.config import BLOCKCHAIN_LABEL, ISOLATION_LABEL
 from app.data.baselines import INDUSTRY_BASELINES
-from app.data.labs import GOLDEN_LABS, PROJECT_STATE_PIPELINES
+from app.data.labs import PROJECT_STATE_PIPELINES, get_all_labs_dict, get_lab_by_id
 from app.database import db_session, new_id, utc_now_iso
 from app.engine.agents import compute_unified_diff
 from app.engine.auth import get_current_user, require_enterprise
@@ -22,7 +23,9 @@ from app.engine.memory_engine import (
 )
 from app.engine.sanitizer import sanitize_text
 from app.engine.scoring import generate_certificate_fingerprint
+from app.engine.zero_token_gate import run_zero_token_gate
 from app.schemas import (
+    CreateCustomLabRequest,
     CreateTaskRequest,
     MemoryQueryRequest,
     NormPreviewRequest,
@@ -97,8 +100,60 @@ def memory_query(req: MemoryQueryRequest, _user: Dict = Depends(require_enterpri
     return query_layered_memory(query=req.query, role=req.role, query_type=req.query_type)
 
 
+@router.post("/labs")
+def create_custom_lab(req: CreateCustomLabRequest, _user: Dict = Depends(require_enterprise)) -> Dict:
+    try:
+        starter_tree = ast.parse(req.starter_code)
+    except SyntaxError as exc:
+        raise HTTPException(status_code=400, detail=f"初始项目代码语法错误（第 {exc.lineno or 1} 行）：{exc.msg}")
+
+    gate = run_zero_token_gate(req.test_harness_code)
+    if not gate["passed"]:
+        raise HTTPException(
+            status_code=400,
+            detail=f"自定义测试脚本未通过安全/语法校验：{gate['issues'][0]['plain_explanation']}",
+        )
+
+    req_symbols = [s.strip() for s in (req.required_symbols or []) if s and s.strip()]
+    if not req_symbols:
+        req_symbols = [
+            node.name
+            for node in starter_tree.body
+            if isinstance(node, (ast.FunctionDef, ast.ClassDef)) and not node.name.startswith("_")
+        ][:5]
+
+    clean_brief = sanitize_text(req.brief.strip())["sanitized_text"]
+    clean_logs = sanitize_text(req.incident_logs.strip())["sanitized_text"] if req.incident_logs.strip() else ""
+    lab_id = new_id("lab_custom")
+    now = utc_now_iso()
+
+    with db_session() as conn:
+        conn.execute(
+            """
+            INSERT INTO custom_labs
+            (id, title, project_state, brief, incident_logs, starter_code,
+             test_harness_code, reference_code, required_symbols_json, created_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                lab_id,
+                req.title.strip(),
+                req.project_state,
+                clean_brief,
+                clean_logs,
+                req.starter_code,
+                req.test_harness_code,
+                req.reference_code,
+                json.dumps(req_symbols, ensure_ascii=False),
+                now,
+            ),
+        )
+    return {"lab": get_lab_by_id(lab_id)}
+
+
 @router.get("/tasks")
 def list_tasks(_user: Dict = Depends(get_current_user)) -> Dict:
+    all_labs = get_all_labs_dict()
     with db_session() as conn:
         rows = conn.execute("SELECT * FROM tasks ORDER BY created_at DESC").fetchall()
     tasks = []
@@ -106,7 +161,7 @@ def list_tasks(_user: Dict = Depends(get_current_user)) -> Dict:
         item = dict(r)
         item["weights"] = json.loads(item.pop("weights_json"))
         item["redlines"] = json.loads(item.pop("redlines_json"))
-        lab = GOLDEN_LABS.get(item["lab_id"], {})
+        lab = all_labs.get(item["lab_id"], {})
         item["state_label"] = lab.get("state_label", item["project_state"])
         item["pipeline_stages"] = lab.get("pipeline_stages", [])
         tasks.append(item)
@@ -115,7 +170,7 @@ def list_tasks(_user: Dict = Depends(get_current_user)) -> Dict:
 
 @router.post("/tasks")
 def create_task(req: CreateTaskRequest, _user: Dict = Depends(require_enterprise)) -> Dict:
-    lab = GOLDEN_LABS.get(req.lab_id)
+    lab = get_lab_by_id(req.lab_id)
     if not lab:
         raise HTTPException(status_code=404, detail=f"未找到实验靶场: {req.lab_id}")
     baseline = INDUSTRY_BASELINES.get(req.baseline_id, INDUSTRY_BASELINES["anti_loss"])
@@ -235,7 +290,9 @@ def get_report_detail(session_id: str, _user: Dict = Depends(require_enterprise)
             (session_id,),
         ).fetchall()
 
-    lab = GOLDEN_LABS[row["lab_id"]]
+    lab = get_lab_by_id(row["lab_id"])
+    if not lab:
+        raise HTTPException(status_code=404, detail=f"未找到实验靶场: {row['lab_id']}")
     latest_report = json.loads(row["latest_report_json"] or "{}")
     latest_sub = dict(subs[0]) if subs else None
     diff_text = compute_unified_diff(lab["starter_code"], row["current_code"])

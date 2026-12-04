@@ -6,7 +6,7 @@ from typing import Dict, Optional
 from fastapi import APIRouter, Depends, HTTPException
 
 from app.config import ISOLATION_LABEL
-from app.data.labs import GOLDEN_LABS, PROJECT_STATE_PIPELINES
+from app.data.labs import PROJECT_STATE_PIPELINES, get_all_labs_dict, get_lab_by_id
 from app.database import db_session, new_id, utc_now_iso
 from app.engine.auth import get_current_user
 from app.engine.agents import (
@@ -51,7 +51,7 @@ router = APIRouter(
 @router.get("/labs")
 def list_labs() -> Dict:
     labs_out = []
-    for lab in GOLDEN_LABS.values():
+    for lab in get_all_labs_dict().values():
         labs_out.append(
             {
                 "id": lab["id"],
@@ -65,6 +65,7 @@ def list_labs() -> Dict:
                 "starter_code": lab["starter_code"],
                 "project_files": lab.get("project_files", []),
                 "reference_code": lab["reference_code"],
+                "is_custom": bool(lab.get("is_custom", False)),
             }
         )
     return {"labs": labs_out, "pipelines": PROJECT_STATE_PIPELINES}
@@ -85,7 +86,7 @@ def get_task_by_invite_code(invite_code: str) -> Dict:
     item = dict(row)
     item["weights"] = json.loads(item.pop("weights_json"))
     item["redlines"] = json.loads(item.pop("redlines_json"))
-    lab = GOLDEN_LABS.get(item["lab_id"], {})
+    lab = get_lab_by_id(item["lab_id"]) or {}
     item["state_label"] = lab.get("state_label", item["project_state"])
     item["pipeline_stages"] = lab.get("pipeline_stages", [])
     return {"task": item}
@@ -140,7 +141,9 @@ def _load_session_and_task(session_id: str, current_user: Optional[Dict] = None)
 def _serialize_session(bundle: Dict) -> Dict:
     row = bundle["row"]
     subs = bundle["subs"]
-    lab = GOLDEN_LABS[row["lab_id"]]
+    lab = get_lab_by_id(row["lab_id"])
+    if not lab:
+        raise HTTPException(status_code=404, detail=f"未找到实验靶场: {row['lab_id']}")
     telemetry = get_session_telemetry(row["id"])
     latest_report = json.loads(row["latest_report_json"] or "{}")
     latest_sub = subs[0] if subs else None
@@ -209,7 +212,9 @@ def start_session(req: StartSessionRequest, current_user: Dict = Depends(get_cur
         task = conn.execute("SELECT * FROM tasks WHERE id = ?", (req.task_id,)).fetchone()
         if not task:
             raise HTTPException(status_code=404, detail=f"未找到任务 {req.task_id}")
-        lab = GOLDEN_LABS[task["lab_id"]]
+        lab = get_lab_by_id(task["lab_id"])
+        if not lab:
+            raise HTTPException(status_code=404, detail=f"未找到实验靶场: {task['lab_id']}")
         session_id = new_id("sess")
         now = utc_now_iso()
         # Real-name binding tied strictly to authenticated account
@@ -256,7 +261,9 @@ def get_session(session_id: str, current_user: Dict = Depends(get_current_user))
 def chat_with_pm(session_id: str, req: ChatRequest, current_user: Dict = Depends(get_current_user)) -> Dict:
     bundle = _load_session_and_task(session_id, current_user)
     row = bundle["row"]
-    lab = GOLDEN_LABS[row["lab_id"]]
+    lab = get_lab_by_id(row["lab_id"])
+    if not lab:
+        raise HTTPException(status_code=404, detail=f"未找到实验靶场: {row['lab_id']}")
     messages = json.loads(row["messages_json"] or "[]")
     now = utc_now_iso()
 
@@ -305,7 +312,9 @@ def get_progressive_hint(session_id: str, req: HintRequest, current_user: Dict =
     if row["mode"] == "exam":
         raise HTTPException(status_code=403, detail="当前处于【企业正式考核闭卷模式】，渐进式提示已锁死！")
 
-    lab = GOLDEN_LABS[row["lab_id"]]
+    lab = get_lab_by_id(row["lab_id"])
+    if not lab:
+        raise HTTPException(status_code=404, detail=f"未找到实验靶场: {row['lab_id']}")
     code = req.code if req.code is not None else row["current_code"]
     hint_res = progressive_hint(
         session_id=session_id,
@@ -349,7 +358,9 @@ def submit_code(session_id: str, req: SubmitCodeRequest, current_user: Dict = De
     bundle = _load_session_and_task(session_id, current_user)
     row = bundle["row"]
     prev_subs = bundle["subs"]
-    lab = GOLDEN_LABS[row["lab_id"]]
+    lab = get_lab_by_id(row["lab_id"])
+    if not lab:
+        raise HTTPException(status_code=404, detail=f"未找到实验靶场: {row['lab_id']}")
     weights = json.loads(row["weights_json"])
     redlines = json.loads(row["redlines_json"])
     messages = json.loads(row["messages_json"] or "[]")
@@ -561,7 +572,9 @@ def submit_stage_deliverable(
     bundle = _load_session_and_task(session_id, current_user)
     row = bundle["row"]
     subs = bundle["subs"]
-    lab = GOLDEN_LABS[row["lab_id"]]
+    lab = get_lab_by_id(row["lab_id"])
+    if not lab:
+        raise HTTPException(status_code=404, detail=f"未找到实验靶场: {row['lab_id']}")
     stages = lab["pipeline_stages"]
     if req.stage_name not in stages:
         raise HTTPException(status_code=400, detail=f"无效阶段名称：{req.stage_name}")
@@ -665,7 +678,9 @@ def submit_stage_deliverable(
 def api_generate_targeted_qa(session_id: str, current_user: Dict = Depends(get_current_user)) -> Dict:
     bundle = _load_session_and_task(session_id, current_user)
     row = bundle["row"]
-    lab = GOLDEN_LABS[row["lab_id"]]
+    lab = get_lab_by_id(row["lab_id"])
+    if not lab:
+        raise HTTPException(status_code=404, detail=f"未找到实验靶场: {row['lab_id']}")
     diff_text = compute_unified_diff(lab["starter_code"], row["current_code"])
     qa_res = generate_targeted_questions(
         session_id=session_id,
@@ -698,7 +713,9 @@ def api_submit_targeted_qa(
     if not subs:
         raise HTTPException(status_code=400, detail="请先提交代码完成沙盒压测后再提交靶向追问。")
 
-    lab = GOLDEN_LABS[row["lab_id"]]
+    lab = get_lab_by_id(row["lab_id"])
+    if not lab:
+        raise HTTPException(status_code=404, detail=f"未找到实验靶场: {row['lab_id']}")
     questions = json.loads(row["qa_questions_json"] or "[]")
     if not questions:
         raise HTTPException(status_code=400, detail="尚未生成靶向追问题目。")

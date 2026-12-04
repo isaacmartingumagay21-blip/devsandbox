@@ -571,3 +571,89 @@ def test_layered_memory_consolidation_rbac_multihop_and_sop():
 
     ep_sup = record_supervisor_review_episode(sid, "approved", "并发原子锁实测通过，经验入库。", "王主管")
     assert ep_sup.get("episode_id")
+
+
+def test_custom_lab_creation_and_isolated_assert_execution():
+    init_db()
+    with TestClient(app) as client:
+        ent_login = client.post("/api/auth/login", json={"username": "enterprise", "password": "123456"})
+        assert ent_login.status_code == 200
+        ent_headers = {"Authorization": f"Bearer {ent_login.json()['token']}"}
+
+        stu_login = client.post("/api/auth/login", json={"username": "student", "password": "123456"})
+        assert stu_login.status_code == 200
+        stu_headers = {"Authorization": f"Bearer {stu_login.json()['token']}"}
+
+        # 1. Dangerous test harness importing subprocess must be blocked (400)
+        bad_lab_r = client.post(
+            "/api/enterprise/labs",
+            headers=ent_headers,
+            json={
+                "title": "危险自定义脚本拦截测试",
+                "project_state": "unstarted",
+                "brief": "验证平台 0 词元安全门禁会阻断包含 subprocess 的自定义测试脚本。",
+                "starter_code": "def f(x):\n    return x\n",
+                "test_harness_code": "import subprocess\nfrom candidate import f\nassert f(1) == 1\n",
+            },
+        )
+        assert bad_lab_r.status_code == 400
+
+        # 2. Valid custom project lab creation
+        starter_py = (
+            "def calc_order_total(amount: float, discount: float) -> float:\n"
+            "    return amount - discount\n"
+        )
+        harness_py = (
+            "from candidate import calc_order_total\n"
+            "assert calc_order_total(100.0, 20.0) == 80.0\n"
+            "assert calc_order_total(10.0, 50.0) == 0.0, '不允许负金额资损'\n"
+        )
+        ok_lab_r = client.post(
+            "/api/enterprise/labs",
+            headers=ent_headers,
+            json={
+                "title": "自定义阶梯优惠计价接口",
+                "project_state": "unstarted",
+                "brief": "实现 calc_order_total(amount, discount)，严禁满减后出现负数实付金额。",
+                "starter_code": starter_py,
+                "test_harness_code": harness_py,
+            },
+        )
+        assert ok_lab_r.status_code == 200
+        custom_lab = ok_lab_r.json()["lab"]
+        assert custom_lab["is_custom"] is True
+        assert "calc_order_total" in custom_lab["required_symbols"]
+
+        # 3. Create task & verify intern submission hits custom isolated asserts
+        task_r = client.post(
+            "/api/enterprise/tasks",
+            headers=ent_headers,
+            json={"lab_id": custom_lab["id"], "mode": "training", "baseline_id": "agile_delivery"},
+        )
+        assert task_r.status_code == 200
+        task_id = task_r.json()["id"]
+
+        sess_r = client.post("/api/intern/sessions", headers=stu_headers, json={"task_id": task_id})
+        assert sess_r.status_code == 200
+        sess_id = sess_r.json()["session_id"]
+
+        sub_fail = client.post(
+            f"/api/intern/sessions/{sess_id}/submit",
+            headers=stu_headers,
+            json={"code": starter_py},
+        )
+        assert sub_fail.status_code == 200
+        assert sub_fail.json()["latest_submission"]["sandbox_passed"] is False
+        assert "不允许负金额资损" in sub_fail.json()["latest_submission"]["sandbox_output"]["stdout"]
+
+        fixed_py = (
+            "def calc_order_total(amount: float, discount: float) -> float:\n"
+            "    return max(0.0, amount - discount)\n"
+        )
+        sub_pass = client.post(
+            f"/api/intern/sessions/{sess_id}/submit",
+            headers=stu_headers,
+            json={"code": fixed_py},
+        )
+        assert sub_pass.status_code == 200
+        assert sub_pass.json()["latest_submission"]["sandbox_passed"] is True
