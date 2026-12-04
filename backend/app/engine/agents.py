@@ -7,6 +7,10 @@ from typing import Dict, List, Optional
 
 from app.database import db_session
 from app.engine.llm_router import call_chat_json, call_reasoner
+from app.engine.memory_engine import (
+    build_dynamic_working_memory_slot,
+    detect_deprecated_code_patterns,
+)
 from app.engine.scoring import clamp_score
 from app.engine.specialist_agents import run_multi_agent_review
 
@@ -135,6 +139,7 @@ def progressive_hint(
     current_code: str,
     hint_level: int,
     budget_cny: float,
+    user_id: str = "",
 ) -> Dict:
     """3-level progressive hint in training mode only (Lv1 -> Lv2 -> Lv3)."""
     level_desc = {
@@ -144,12 +149,22 @@ def progressive_hint(
     }.get(hint_level, "Lv1 思路点拨")
 
     static_prefix = build_static_norm_prefix()
+    wm = build_dynamic_working_memory_slot(
+        user_id=user_id,
+        code=current_code,
+        lab_id=lab["id"],
+        include_replacement_code=(hint_level >= 3),
+        record_hit=True,
+    )
     numbered = add_line_numbers(current_code)
     prompt = (
         f"任务：{lab['title']}\n提示级别要求：{level_desc}\n"
         f"实习生当前代码：\n{numbered}\n\n"
-        '请输出 json 格式：{"hint_title": "简短标题", "hint_content": "清晰易懂的提示内容", "related_rule": "规范编号"}'
     )
+    if wm["prompt_slot"]:
+        prompt += f"{wm['prompt_slot']}\n\n"
+    prompt += '请输出 json 格式：{"hint_title": "简短标题", "hint_content": "清晰易懂的提示内容", "related_rule": "规范编号"}'
+
     res = call_chat_json(static_prefix, prompt, f"渐进引导 Agent (Lv{hint_level})", session_id, budget_cny)
     if res["ok"] and isinstance(res["data"], dict):
         d = res["data"]
@@ -158,6 +173,8 @@ def progressive_hint(
             "hint_title": str(d.get("hint_title", f"Lv{hint_level} 引导提示")),
             "hint_content": str(d.get("hint_content", "")),
             "related_rule": str(d.get("related_rule", "")),
+            "recalled_decisions": wm["recalled_decisions"],
+            "paged_tokens": wm["paged_tokens"],
             "offline_fallback": False,
         }
 
@@ -182,11 +199,21 @@ def progressive_hint(
     title, body, rule = offline_map.get(lab["id"], {}).get(
         hint_level, ("引导提示", "请结合右侧缺陷卡片和企业规范逐行排查。", "ENG-01")
     )
+    if wm["recalled_decisions"]:
+        dec = wm["recalled_decisions"][0]
+        if hint_level == 1:
+            body = f"【团队记忆唤醒 · {dec['incident_ref']}】历史教训：{dec['why_abandoned']}\n{body}"
+        elif hint_level == 2:
+            body = f"【团队演进依据 · {dec['norm_citation']}】关联事故 {dec['incident_ref']}：\n{body}"
+        else:
+            body = f"{body}\n[历史弃用写法对照] 旧写法已因 {dec['incident_ref']} 弃用，现行标准写法：\n{dec['replacement_code']}"
     return {
         "level": hint_level,
         "hint_title": f"[离线演示降级模式] {title}",
         "hint_content": body,
         "related_rule": rule,
+        "recalled_decisions": wm["recalled_decisions"],
+        "paged_tokens": wm["paged_tokens"],
         "offline_fallback": True,
     }
 
@@ -207,7 +234,8 @@ def architect_code_review(
     """
     static_prefix = build_static_norm_prefix()
     numbered_code = add_line_numbers(current_code)
-    return run_multi_agent_review(
+    recalled = detect_deprecated_code_patterns(current_code, lab["id"], record_hit=False)
+    review_res = run_multi_agent_review(
         session_id=session_id,
         static_prefix=static_prefix,
         lab=lab,
@@ -220,6 +248,9 @@ def architect_code_review(
         budget_cny=budget_cny,
         offline_fallback_fn=lambda: _offline_fallback_review(lab, current_code, sandbox_result, chat_history),
     )
+    if isinstance(review_res, dict):
+        review_res["recalled_decisions"] = recalled
+    return review_res
 
 
 def _offline_fallback_review(

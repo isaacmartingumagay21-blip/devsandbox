@@ -69,6 +69,55 @@ CREATE TABLE IF NOT EXISTS procedural_sops (
     created_at TEXT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS memory_episodes (
+    id TEXT PRIMARY KEY,
+    event_type TEXT NOT NULL,
+    topic TEXT NOT NULL,
+    actor TEXT NOT NULL,
+    session_id TEXT NOT NULL DEFAULT '',
+    lab_id TEXT NOT NULL DEFAULT '',
+    rule_code TEXT NOT NULL DEFAULT '',
+    incident_ref TEXT NOT NULL DEFAULT '',
+    why_abandoned TEXT NOT NULL DEFAULT '',
+    bad_code_snippet TEXT NOT NULL DEFAULT '',
+    good_code_snippet TEXT NOT NULL DEFAULT '',
+    consolidated_to TEXT NOT NULL DEFAULT '',
+    access_role TEXT NOT NULL DEFAULT 'all',
+    created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS decision_evolutions (
+    id TEXT PRIMARY KEY,
+    topic TEXT NOT NULL UNIQUE,
+    title TEXT NOT NULL,
+    code_symbol TEXT NOT NULL,
+    deprecated_pattern_desc TEXT NOT NULL,
+    deprecated_code TEXT NOT NULL,
+    replacement_code TEXT NOT NULL,
+    why_abandoned TEXT NOT NULL,
+    incident_ref TEXT NOT NULL,
+    norm_citation TEXT NOT NULL,
+    superseded_norm TEXT NOT NULL DEFAULT '',
+    linked_sop_id TEXT NOT NULL DEFAULT '',
+    source_episode_count INTEGER NOT NULL DEFAULT 1,
+    helped_intern_count INTEGER NOT NULL DEFAULT 0,
+    access_role TEXT NOT NULL DEFAULT 'all',
+    updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS intern_memory_states (
+    user_id TEXT NOT NULL,
+    topic TEXT NOT NULL,
+    topic_label TEXT NOT NULL,
+    error_streak INTEGER NOT NULL DEFAULT 0,
+    pass_count INTEGER NOT NULL DEFAULT 0,
+    weakness_weight REAL NOT NULL DEFAULT 0.0,
+    status TEXT NOT NULL DEFAULT 'normal',
+    last_reason TEXT NOT NULL DEFAULT '',
+    updated_at TEXT NOT NULL,
+    PRIMARY KEY (user_id, topic)
+);
+
 CREATE TABLE IF NOT EXISTS tasks (
     id TEXT PRIMARY KEY,
     title TEXT NOT NULL,
@@ -343,6 +392,19 @@ def _create_schema_and_seed(conn: sqlite3.Connection) -> None:
             ["CWE-89@v1.0", "CWE-532@v2.0", "NOTICE-2026-03"],
             "all",
         ),
+        (
+            "sop_ratelimit_refund",
+            "滑动窗口限流与防幻觉退款契约实现 4 步 SOP",
+            "接口契约与限流",
+            [
+                "Step 1 [时间窗清理] 使用 collections.deque 记录每个 client_id 请求时间戳，请求到达时弹出 <= now_ts - window_sec 的过期记录。",
+                "Step 2 [窗口判满] 检查当前桶长度是否 >= max_requests，超限立即返回 code=429（ENG-02@v1.0）。",
+                "Step 3 [入口先限流后校验] 在 handle_refund_query 中优先调用 check_rate_limit，再严厉拦截 order_days < 0 等非法输入（400）。",
+                "Step 4 [防幻觉放行规则] 仅允许 0 <= order_days <= 7 且未拆封（not is_opened）申请通过，其余一律拒绝（ENG-03@v1.0）。",
+            ],
+            ["ENG-02@v1.0", "ENG-03@v1.0", "SLA-2026-01"],
+            "all",
+        ),
     ]
     for sid, stitle, sdom, ssteps, srefs, sarole in seed_sops:
         conn.execute(
@@ -360,6 +422,166 @@ def _create_schema_and_seed(conn: sqlite3.Connection) -> None:
                 sarole,
                 now,
             ),
+        )
+
+    # Seed founding Episodic Events -> consolidated Decision Evolutions
+    seed_episodes = [
+        (
+            "ep_inc_2025_1112",
+            "incident",
+            "concurrency_stock",
+            "SRE 复盘组",
+            "",
+            "lab_concurrency_hotfix",
+            "CWE-362@v2.0",
+            "INC-2025-1112",
+            "2025 双十一 30 并发抢券压测及线上活动中，先 SELECT stock 再应用层判断后 UPDATE 存在非原子窗口，导致 10 张限量券实发超卖 47 张、库存跌为负数。",
+            'cur.execute("SELECT stock FROM coupons WHERE id = ?", (coupon_id,))\nif row[0] <= 0: return False\ncur.execute("UPDATE coupons SET stock = stock - 1 WHERE id = ?", (coupon_id,))',
+            'cur.execute("BEGIN IMMEDIATE")\ncur.execute("UPDATE coupons SET stock = stock - 1 WHERE id = ? AND stock > 0", (coupon_id,))\nif cur.rowcount != 1:\n    conn.execute("ROLLBACK")\n    return False',
+            "dec_concurrency_stock",
+            "all",
+        ),
+        (
+            "ep_audit_2025_09",
+            "incident",
+            "sql_injection",
+            "红蓝渗透审计",
+            "",
+            "lab_sqli_redaction",
+            "CWE-89@v1.0",
+            "AUDIT-2025-09",
+            "内部订单查询接口曾使用 f-string 拼接 SQL WHERE 条件，在 2025-09 红蓝对抗审计中被 `' OR '1'='1` 注入载荷直接拖出全表客户订单，全面禁止非参数化拼接。",
+            'sql = f"SELECT id, phone, amount FROM orders WHERE username = \'{username}\'"\ncur.execute(sql)',
+            'sql = "SELECT id, phone, amount FROM orders WHERE username = ?"\nparams = [username]\nif status_filter:\n    sql += " AND status = ?"\n    params.append(status_filter)\ncur.execute(sql, tuple(params))',
+            "dec_sql_injection",
+            "all",
+        ),
+        (
+            "ep_notice_2026_03",
+            "norm_evolution",
+            "phone_logging",
+            "数据安全委员会",
+            "",
+            "lab_sqli_redaction",
+            "CWE-532@v2.0",
+            "NOTICE-2026-03",
+            "2024 早期排障约定允许调试日志打印完整 11 位手机号；2026-03 合规审计认定归档日志存在明文撞库泄露风险，正式废止明文日志并强制前 3 后 4 掩码。",
+            'logger_fn(f"query user={username} phone={raw_phone}")',
+            'masked_phone = f"{raw_phone[:3]}****{raw_phone[-4:]}" if len(raw_phone) >= 7 else "***"\nlogger_fn(f"query user={username} phone={masked_phone}")',
+            "dec_phone_logging",
+            "all",
+        ),
+        (
+            "ep_sla_2026_01",
+            "incident",
+            "rate_limit_refund",
+            "研发质量架构组",
+            "",
+            "lab_ratelimit_api",
+            "ENG-02@v1.0",
+            "SLA-2026-01",
+            "早期固定整秒计数器在秒级边界出现 2x 突发流量穿透，且退款契约未校验负数天数；2026-01 事故复盘后改用 deque 精确滑动窗口与前置参数拦截。",
+            "# 固定窗口计数或直接 return True 放行\nif order_days <= 7:\n    return {'code': 200}",
+            "cutoff = now_ts - self.window_sec\nwhile bucket and bucket[0] <= cutoff:\n    bucket.popleft()\nif order_days < 0 or not isinstance(order_days, int):\n    return {'code': 400}",
+            "dec_rate_limit_refund",
+            "all",
+        ),
+    ]
+    for (
+        eid, etype, etopic, eactor, esid, elab, erule, einc, ewhy, ebad, egood, econsol, erole
+    ) in seed_episodes:
+        conn.execute(
+            """
+            INSERT OR IGNORE INTO memory_episodes
+            (id, event_type, topic, actor, session_id, lab_id, rule_code, incident_ref,
+             why_abandoned, bad_code_snippet, good_code_snippet, consolidated_to, access_role, created_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (eid, etype, etopic, eactor, esid, elab, erule, einc, ewhy, ebad, egood, econsol, erole, now),
+        )
+
+    seed_decisions = [
+        (
+            "dec_concurrency_stock",
+            "concurrency_stock",
+            "弃用“先查库存再扣减”，改用 BEGIN IMMEDIATE + 条件原子更新",
+            "app/service.py::claim_coupon",
+            "应用层先执行 SELECT stock，判断 > 0 后再 UPDATE coupons 扣减库存",
+            'cur.execute("SELECT stock FROM coupons WHERE id = ?", (coupon_id,))\nif not row or row[0] <= 0: return False\ncur.execute("UPDATE coupons SET stock = stock - 1 WHERE id = ?", (coupon_id,))',
+            'conn = sqlite3.connect(db_path, timeout=15.0, isolation_level=None)\ncur.execute("BEGIN IMMEDIATE")\ncur.execute("UPDATE coupons SET stock = stock - 1 WHERE id = ? AND stock > 0", (coupon_id,))\nif cur.rowcount != 1:\n    conn.execute("ROLLBACK")\n    return False',
+            "2025 双十一高并发场景下，先 SELECT 再 UPDATE 的两阶段写法存在读-改-写时间窗，30 并发下造成优惠券超卖资损，团队已全面舍弃该旧方案。",
+            "INC-2025-1112",
+            "CWE-362@v2.0",
+            "CWE-362@v1.0",
+            "sop_concurrency_coupon",
+            1,
+            3,
+            "all",
+        ),
+        (
+            "dec_sql_injection",
+            "sql_injection",
+            "弃用 f-string/拼接构造 SQL，强制改用 `?` 参数化占位符",
+            "app/repository.py::query_user_orders",
+            "使用 Python f-string、+ 或 % 拼接用户入参到 SQL 查询语句",
+            'sql = f"SELECT id, phone, amount FROM orders WHERE username = \'{username}\'"\ncur.execute(sql)',
+            'sql = "SELECT id, phone, amount FROM orders WHERE username = ?"\nparams = [username]\nif status_filter:\n    sql += " AND status = ?"\n    params.append(status_filter)\ncur.execute(sql, tuple(params))',
+            "2025-09 渗透测试使用 `' OR '1'='1` 直接拖出全表敏感订单；同时未绑定 status_filter 导致静默返回脏数据，已列为一票否决红线。",
+            "AUDIT-2025-09",
+            "CWE-89@v1.0",
+            "",
+            "sop_order_security",
+            1,
+            2,
+            "all",
+        ),
+        (
+            "dec_phone_logging",
+            "phone_logging",
+            "废止调试日志打印明文手机号，统一改用前 3 后 4 位掩码",
+            "app/repository.py::query_user_orders",
+            "在 logger_fn / 审计日志或查询返回结果中直接输出 11 位完整手机号",
+            'logger_fn(f"user={username} phone={raw_phone}")',
+            'masked = f"{raw_phone[:3]}****{raw_phone[-4:]}" if len(raw_phone) >= 7 else "***"\nlogger_fn(f"user={username} phone={masked}")',
+            "2024 早期为方便排障允许输出明文手机号；2026 合规 2.0 审计认定日志平台存在明文撞库泄露隐患，已废止 CWE-532@v1.0。",
+            "NOTICE-2026-03",
+            "CWE-532@v2.0",
+            "CWE-532@v1.0",
+            "sop_order_security",
+            1,
+            2,
+            "all",
+        ),
+        (
+            "dec_rate_limit_refund",
+            "rate_limit_refund",
+            "舍弃固定整秒计数与宽松退款判断，改用 deque 滑动窗口与显式边界校验",
+            "app/policy_service.py::RefundPolicyService",
+            "固定时间窗计数/占位 return True，以及缺失 order_days < 0 和拆封校验",
+            "def check_rate_limit(self, client_id, now_ts):\n    return True  # 未清理过期窗口\nif order_days <= 7: return {'code': 200}",
+            "cutoff = now_ts - self.window_sec\nwhile bucket and bucket[0] <= cutoff:\n    bucket.popleft()\nif len(bucket) >= self.max_requests:\n    return False\nif order_days < 0: return {'code': 400}",
+            "固定时间窗在边界瞬间承受双倍流量冲击导致雪崩，且负天数绕过校验造成虚假退款单；SLA-2026-01 复盘后强制 deque 滑动窗口与边界前置校验。",
+            "SLA-2026-01",
+            "ENG-02@v1.0",
+            "",
+            "sop_ratelimit_refund",
+            1,
+            1,
+            "all",
+        ),
+    ]
+    for (
+        did, dtopic, dtitle, dsym, ddesc, ddep, drep, dwhy, dinc, dnorm, dsup, dsop, dcnt, dhelp, drole
+    ) in seed_decisions:
+        conn.execute(
+            """
+            INSERT OR IGNORE INTO decision_evolutions
+            (id, topic, title, code_symbol, deprecated_pattern_desc, deprecated_code, replacement_code,
+             why_abandoned, incident_ref, norm_citation, superseded_norm, linked_sop_id,
+             source_episode_count, helped_intern_count, access_role, updated_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (did, dtopic, dtitle, dsym, ddesc, ddep, drep, dwhy, dinc, dnorm, dsup, dsop, dcnt, dhelp, drole, now),
         )
 
     if conn.execute("SELECT COUNT(*) FROM tasks").fetchone()[0] == 0:

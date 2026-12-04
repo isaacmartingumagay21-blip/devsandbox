@@ -49,16 +49,14 @@ export default function EnterprisePortal({
   const [normRedline, setNormRedline] = useState(true);
   const [normAccessRole, setNormAccessRole] = useState("all");
   const [sanitizePreview, setSanitizePreview] = useState(null);
-  const [normSubView, setNormSubView] = useState("norms"); // norms | relations | sops | query
   const [memoryOverview, setMemoryOverview] = useState({
+    pipeline_funnel: {},
+    decision_evolutions: [],
+    recent_episodes: [],
     episodic_norms: [],
     semantic_relations: [],
     procedural_sops: [],
   });
-  const [memQueryText, setMemQueryText] = useState("手机号日志还能打明文吗？去年旧版不是允许吗？");
-  const [memQueryRole, setMemQueryRole] = useState("intern");
-  const [memQueryResult, setMemQueryResult] = useState(null);
-  const [loadingMemQuery, setLoadingMemQuery] = useState(false);
   const [consolidatingSop, setConsolidatingSop] = useState(false);
 
   // Review workbench state
@@ -231,23 +229,6 @@ export default function EnterprisePortal({
     }
   };
 
-  const handleQueryMemory = async (overrideQuery, overrideRole) => {
-    const q = (overrideQuery ?? memQueryText).trim();
-    const r = overrideRole ?? memQueryRole;
-    if (!q) return;
-    if (overrideQuery !== undefined) setMemQueryText(overrideQuery);
-    if (overrideRole !== undefined) setMemQueryRole(overrideRole);
-    setLoadingMemQuery(true);
-    try {
-      const res = await api.queryMemory({ query: q, role: r, query_type: "auto" });
-      setMemQueryResult(res);
-    } catch (err) {
-      onShowToast?.(err.message, "error");
-    } finally {
-      setLoadingMemQuery(false);
-    }
-  };
-
   const handleConsolidateSop = async () => {
     if (!selectedSessionId || consolidatingSop) return;
     setConsolidatingSop(true);
@@ -283,6 +264,7 @@ export default function EnterprisePortal({
       );
       await loadReports();
       await handleSelectReport(selectedSessionId);
+      await loadMetadata();
     } catch (err) {
       onShowToast?.(err.message, "error");
     }
@@ -332,7 +314,7 @@ export default function EnterprisePortal({
             }`}
           >
             <BookOpen className="h-3.5 w-3.5" />
-            规范管理（{norms.length}）
+            工程记忆演进流（{memoryOverview.decision_evolutions?.length || 4}）
           </button>
         </div>
 
@@ -858,144 +840,254 @@ export default function EnterprisePortal({
         </div>
       )}
 
-      {/* ==================== TAB 3: THREE-LAYER MEMORY & NORM MANAGEMENT ==================== */}
+      {/* ==================== TAB 3: UNIFIED THREE-LAYER MEMORY PIPELINE ==================== */}
       {subTab === "norms" && (
-        <div className="mx-auto max-w-5xl space-y-4">
-          {/* Sub-switch inside Norm & Memory Management */}
-          <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-neutral-200 bg-white px-4 py-2.5">
-            <div className="flex flex-wrap gap-1.5">
-              {[
-                ["norms", `情景记忆 · 规范演进 (${memoryOverview.episodic_norms?.length || norms.length})`],
-                ["relations", `语义记忆 · 异构关联 (${memoryOverview.semantic_relations?.length || 0})`],
-                ["sops", `程序记忆 · 排障 SOP (${memoryOverview.procedural_sops?.length || 0})`],
-                ["query", "三层检索与越权验证台"],
-              ].map(([k, label]) => (
-                <button
-                  key={k}
-                  type="button"
-                  onClick={() => setNormSubView(k)}
-                  className={`rounded-md px-3 py-1.5 text-xs font-medium transition-colors ${
-                    normSubView === k
-                      ? "bg-neutral-900 text-white"
-                      : "bg-neutral-100 text-neutral-700 hover:bg-neutral-200"
-                  }`}
-                >
-                  {label}
-                </button>
-              ))}
+        <div className="mx-auto max-w-5xl space-y-5">
+          {/* Row 1: 3-Stage Pipeline Funnel (0 Extra LLM API Calls) */}
+          <div className="rounded-xl border border-neutral-200 bg-white p-4 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h3 className="text-sm font-semibold text-neutral-900">
+                  工程记忆转化流水线（本地 AST + Diff + 沙箱实测 · 0 额外 API 开销）
+                </h3>
+                <p className="mt-0.5 text-xs text-neutral-500">
+                  并非三张独立表：每次沙箱实训与主管终审自动写入情景事件，提炼为“为什么舍弃旧代码”决策演进并固化为排障 SOP，后端按身份严格执行权限过滤。
+                </p>
+              </div>
+              <span className="rounded-md border border-neutral-200 bg-neutral-50 px-2.5 py-1 font-mono text-[11px] text-neutral-700">
+                额外 API 调用：{memoryOverview.pipeline_funnel?.external_api_calls ?? 0} 次
+              </span>
             </div>
-            <span className="text-[11px] text-neutral-500">
-              冲突归并保留历史版本 · 按身份过滤高密记忆
-            </span>
+
+            <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
+              <div className="rounded-lg border border-neutral-200 bg-neutral-50 p-3">
+                <div className="text-[11px] text-neutral-500">① 情景记忆 · 原始事件</div>
+                <div className="mt-1 font-mono text-lg font-semibold tabular-nums text-neutral-900">
+                  {memoryOverview.pipeline_funnel?.episodes_count ??
+                    memoryOverview.recent_episodes?.length ??
+                    0}
+                </div>
+                <div className="mt-0.5 text-[10px] text-neutral-500">沙箱修复 / 主管终审 / 规范变更</div>
+              </div>
+              <div className="rounded-lg border border-neutral-200 bg-neutral-50 p-3">
+                <div className="text-[11px] text-neutral-500">② 语义记忆 · 弃用决策演进</div>
+                <div className="mt-1 font-mono text-lg font-semibold tabular-nums text-neutral-900">
+                  {memoryOverview.pipeline_funnel?.decisions_count ??
+                    memoryOverview.decision_evolutions?.length ??
+                    0}
+                </div>
+                <div className="mt-0.5 text-[10px] text-neutral-500">旧写法弃用原因 + 替代代码</div>
+              </div>
+              <div className="rounded-lg border border-neutral-200 bg-neutral-50 p-3">
+                <div className="text-[11px] text-neutral-500">③ 程序记忆 · 固化 SOP</div>
+                <div className="mt-1 font-mono text-lg font-semibold tabular-nums text-neutral-900">
+                  {memoryOverview.pipeline_funnel?.sops_count ??
+                    memoryOverview.procedural_sops?.length ??
+                    0}
+                </div>
+                <div className="mt-0.5 text-[10px] text-neutral-500">沉淀自已验证闭环与终审经验</div>
+              </div>
+              <div className="rounded-lg border border-neutral-200 bg-neutral-50 p-3">
+                <div className="text-[11px] text-neutral-500">④ 主动工作记忆带教</div>
+                <div className="mt-1 font-mono text-lg font-semibold tabular-nums text-emerald-700">
+                  {memoryOverview.pipeline_funnel?.helped_interns_total ?? 0} 人次
+                </div>
+                <div className="mt-0.5 text-[10px] text-neutral-500">实习生写出旧写法时自动唤醒</div>
+              </div>
+            </div>
           </div>
 
-          {normSubView === "norms" && (
-            <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
-              <div className="space-y-3 rounded-xl border border-neutral-200 bg-white p-5">
-                <h3 className="flex items-center gap-1.5 text-sm font-semibold text-neutral-900">
-                  <ShieldCheck className="h-4 w-4 text-emerald-600" strokeWidth={1.6} />
-                  写入企业规范（自动脱敏 + 冲突检测归并）
-                </h3>
-                <p className="text-xs text-neutral-500">
-                  写入前自动清洗密钥/手机号/内网地址，并检测是否与现行规范同编号修订或规则冲突，保留历史版本作溯源而不直接覆盖。
-                </p>
+          {/* Row 2: Unified Decision Evolution Timeline */}
+          <div className="space-y-3">
+            <div className="flex items-center justify-between">
+              <h3 className="text-sm font-semibold text-neutral-900">
+                团队方案弃用演进与衍生 SOP 时间线（改前旧写法 → 为什么舍弃 → 改用新代码）
+              </h3>
+              <span className="text-xs text-neutral-500">同一经验的三层演化视图</span>
+            </div>
 
-                <div className="grid grid-cols-2 gap-2 text-xs">
-                  <input
-                    type="text"
-                    value={normCode}
-                    onChange={(e) => setNormCode(e.target.value)}
-                    placeholder="规范编号如 CUSTOM-01"
-                    className="rounded-lg border border-neutral-300 px-2.5 py-2 font-mono"
-                  />
-                  <input
-                    type="text"
-                    value={normTitle}
-                    onChange={(e) => setNormTitle(e.target.value)}
-                    placeholder="规范标题"
-                    className="rounded-lg border border-neutral-300 px-2.5 py-2"
-                  />
-                </div>
-
-                <textarea
-                  rows={4}
-                  value={normContent}
-                  onChange={(e) => setNormContent(e.target.value)}
-                  className="w-full rounded-lg border border-neutral-300 p-2.5 text-xs"
-                />
-
-                <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-                  <label className="inline-flex items-center gap-2 font-medium text-neutral-700">
-                    <input
-                      type="checkbox"
-                      checked={normRedline}
-                      onChange={(e) => setNormRedline(e.target.checked)}
-                    />
-                    设为交付红线
-                  </label>
-                  <select
-                    value={normAccessRole}
-                    onChange={(e) => setNormAccessRole(e.target.value)}
-                    className="rounded-lg border border-neutral-300 px-2.5 py-1.5 text-xs text-neutral-800"
-                  >
-                    <option value="all">全员可见（all）</option>
-                    <option value="enterprise_only">仅主管可见（enterprise_only）</option>
-                  </select>
-                </div>
-
-                <div className="flex gap-2">
-                  <button
-                    type="button"
-                    onClick={handlePreviewSanitize}
-                    className="flex-1 rounded-lg border border-neutral-300 px-3 py-2 text-xs font-semibold text-neutral-700 hover:bg-neutral-50"
-                  >
-                    预检脱敏与冲突
-                  </button>
-                  <button
-                    type="button"
-                    onClick={handleSaveCustomNorm}
-                    className="flex-1 rounded-lg bg-neutral-900 px-3 py-2 text-xs font-semibold text-white hover:bg-neutral-800"
-                  >
-                    脱敏并归并入库
-                  </button>
-                </div>
-
-                {sanitizePreview && (
-                  <div className="space-y-1.5 rounded-lg border border-neutral-200 bg-neutral-50 p-3 text-xs">
-                    <div className="font-semibold text-neutral-900">
-                      冲突检测判定：{sanitizePreview.action === "add" ? "新增 v1.0" : sanitizePreview.action === "revise" ? `同编号修订 -> ${sanitizePreview.next_version}` : `规则冲突废止旧版 -> ${sanitizePreview.next_version}`}
+            <div className="space-y-3">
+              {(memoryOverview.decision_evolutions || []).map((d) => (
+                <div
+                  key={d.id}
+                  className="rounded-xl border border-neutral-200 bg-white p-5 space-y-3"
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="rounded bg-neutral-900 px-2 py-0.5 font-mono text-[11px] text-white">
+                        {d.norm_citation}
+                      </span>
+                      {d.superseded_norm && (
+                        <span className="rounded border border-neutral-200 bg-neutral-50 px-2 py-0.5 font-mono text-[11px] text-neutral-600">
+                          替代 {d.superseded_norm}
+                        </span>
+                      )}
+                      <span className="rounded border border-amber-200 bg-amber-50 px-2 py-0.5 font-mono text-[11px] text-amber-900">
+                        依据 {d.incident_ref}
+                      </span>
+                      <h4 className="text-sm font-semibold text-neutral-900">{d.title}</h4>
                     </div>
-                    <p className="text-neutral-600">{renderInlineCode(sanitizePreview.reason)}</p>
-                    <div className="font-medium text-emerald-800">
-                      脱敏拦截 {sanitizePreview.replacements_count} 处敏感信息：
+                    <div className="flex items-center gap-2 font-mono text-[11px] text-neutral-500">
+                      <span>关联事件 {d.source_episode_count} 次</span>
+                      <span>·</span>
+                      <span className="text-emerald-700">已帮 {d.helped_intern_count} 人次避坑</span>
                     </div>
-                    <p className="font-mono text-[11px] text-neutral-700">
-                      {sanitizePreview.sanitized_text}
-                    </p>
                   </div>
-                )}
+
+                  <div className="rounded-lg border border-neutral-200 bg-neutral-50 px-3 py-2 text-xs text-neutral-700 leading-relaxed">
+                    <strong className="text-neutral-900">为什么被舍弃：</strong>
+                    {d.why_abandoned}
+                    <div className="mt-1 font-mono text-[11px] text-neutral-500">
+                      跨模态依赖链路：{d.relation_chain}
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+                    <div className="space-y-1">
+                      <div className="text-[11px] font-medium text-red-700">
+                        已舍弃旧写法（触发即在工作区预警）
+                      </div>
+                      <pre className="overflow-x-auto rounded-lg border border-red-200 bg-red-50/40 p-2.5 font-mono text-[11px] leading-relaxed text-neutral-800">
+                        {d.deprecated_code}
+                      </pre>
+                    </div>
+                    <div className="space-y-1">
+                      <div className="text-[11px] font-medium text-emerald-700">
+                        现行替代代码（经沙箱压测验证）
+                      </div>
+                      <pre className="overflow-x-auto rounded-lg border border-emerald-200 bg-emerald-50/40 p-2.5 font-mono text-[11px] leading-relaxed text-neutral-900">
+                        {d.replacement_code}
+                      </pre>
+                    </div>
+                  </div>
+
+                  {(d.sop_steps || []).length > 0 && (
+                    <details className="rounded-lg border border-neutral-200 bg-neutral-50 px-3 py-2 text-xs">
+                      <summary className="cursor-pointer font-medium text-neutral-800">
+                        衍生程序记忆：{d.sop_title || "团队标准化排障 SOP"}（{d.sop_steps.length} 步）
+                      </summary>
+                      <div className="mt-2 space-y-1.5 text-neutral-700">
+                        {d.sop_steps.map((st, sIdx) => (
+                          <div key={sIdx} className="rounded border border-neutral-200 bg-white p-2">
+                            {renderInlineCode(st)}
+                          </div>
+                        ))}
+                      </div>
+                    </details>
+                  )}
+                </div>
+              ))}
+            </div>
+          </div>
+
+          {/* Row 3: Norm Conflict Gateway (Left) + Real-time Episodic Stream (Right) */}
+          <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
+            <div className="space-y-3 rounded-xl border border-neutral-200 bg-white p-5">
+              <h3 className="flex items-center gap-1.5 text-sm font-semibold text-neutral-900">
+                <ShieldCheck className="h-4 w-4 text-emerald-600" strokeWidth={1.6} />
+                写入企业规范（自动脱敏 + 冲突检测归并）
+              </h3>
+              <p className="text-xs text-neutral-500">
+                写入前自动清洗密钥/手机号/内网地址，检测冲突并保留旧版作溯源；后端按角色过滤 <code>enterprise_only</code> 高密规范。
+              </p>
+
+              <div className="grid grid-cols-2 gap-2 text-xs">
+                <input
+                  type="text"
+                  value={normCode}
+                  onChange={(e) => setNormCode(e.target.value)}
+                  placeholder="规范编号如 CUSTOM-01"
+                  className="rounded-lg border border-neutral-300 px-2.5 py-2 font-mono"
+                />
+                <input
+                  type="text"
+                  value={normTitle}
+                  onChange={(e) => setNormTitle(e.target.value)}
+                  placeholder="规范标题"
+                  className="rounded-lg border border-neutral-300 px-2.5 py-2"
+                />
               </div>
 
-              <div className="rounded-xl border border-neutral-200 bg-white p-5">
-                <div className="mb-3 flex items-center justify-between">
-                  <h3 className="text-sm font-semibold text-neutral-900">
-                    情景记忆时间线（含现行与已废止历史版本）
-                  </h3>
-                  <span className="text-xs text-neutral-400">支持版本溯源</span>
+              <textarea
+                rows={3}
+                value={normContent}
+                onChange={(e) => setNormContent(e.target.value)}
+                className="w-full rounded-lg border border-neutral-300 p-2.5 text-xs"
+              />
+
+              <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                <label className="inline-flex items-center gap-2 font-medium text-neutral-700">
+                  <input
+                    type="checkbox"
+                    checked={normRedline}
+                    onChange={(e) => setNormRedline(e.target.checked)}
+                  />
+                  设为交付红线
+                </label>
+                <select
+                  value={normAccessRole}
+                  onChange={(e) => setNormAccessRole(e.target.value)}
+                  className="rounded-lg border border-neutral-300 px-2.5 py-1.5 text-xs text-neutral-800"
+                >
+                  <option value="all">全员可见（all）</option>
+                  <option value="enterprise_only">仅主管可见（enterprise_only）</option>
+                </select>
+              </div>
+
+              <div className="flex gap-2">
+                <button
+                  type="button"
+                  onClick={handlePreviewSanitize}
+                  className="flex-1 rounded-lg border border-neutral-300 px-3 py-2 text-xs font-semibold text-neutral-700 hover:bg-neutral-50"
+                >
+                  预检脱敏与冲突
+                </button>
+                <button
+                  type="button"
+                  onClick={handleSaveCustomNorm}
+                  className="flex-1 rounded-lg bg-neutral-900 px-3 py-2 text-xs font-semibold text-white hover:bg-neutral-800"
+                >
+                  脱敏并归并入库
+                </button>
+              </div>
+
+              {sanitizePreview && (
+                <div className="space-y-1.5 rounded-lg border border-neutral-200 bg-neutral-50 p-3 text-xs">
+                  <div className="font-semibold text-neutral-900">
+                    冲突检测判定：
+                    {sanitizePreview.action === "add"
+                      ? "新增 v1.0"
+                      : sanitizePreview.action === "revise"
+                      ? `同编号修订 -> ${sanitizePreview.next_version}`
+                      : `规则冲突废止旧版 -> ${sanitizePreview.next_version}`}
+                  </div>
+                  <p className="text-neutral-600">{renderInlineCode(sanitizePreview.reason)}</p>
+                  <div className="font-medium text-emerald-800">
+                    脱敏拦截 {sanitizePreview.replacements_count} 处敏感信息：
+                  </div>
+                  <p className="font-mono text-[11px] text-neutral-700">
+                    {sanitizePreview.sanitized_text}
+                  </p>
                 </div>
-                <div className="max-h-[430px] space-y-2 overflow-y-auto pr-1 text-xs">
+              )}
+
+              <details className="rounded-lg border border-neutral-200 bg-neutral-50 p-3 text-xs">
+                <summary className="cursor-pointer font-medium text-neutral-800">
+                  查看规范库全量版本（{(memoryOverview.episodic_norms?.length || norms.length)} 条，含已废止与仅主管可见）
+                </summary>
+                <div className="mt-2.5 max-h-60 space-y-2 overflow-y-auto pr-1">
                   {(memoryOverview.episodic_norms?.length ? memoryOverview.episodic_norms : norms).map((n) => (
                     <div
                       key={n.id}
-                      className={`rounded-lg border p-3 ${
+                      className={`rounded-lg border p-2.5 ${
                         n.status === "superseded"
-                          ? "border-neutral-200 bg-neutral-50 opacity-75"
+                          ? "border-neutral-200 bg-neutral-100 opacity-75"
                           : "border-neutral-200 bg-white"
                       }`}
                     >
-                      <div className="flex flex-wrap items-center justify-between gap-1.5">
+                      <div className="flex flex-wrap items-center justify-between gap-1">
                         <span className="font-semibold text-neutral-900">
-                          <span className="mr-1.5 font-mono">[{n.code}@{n.version || "v1.0"}]</span>
+                          <span className="mr-1 font-mono">[{n.code}@{n.version || "v1.0"}]</span>
                           {n.title}
                         </span>
                         <div className="flex items-center gap-1">
@@ -1017,180 +1109,67 @@ export default function EnterprisePortal({
                           </span>
                         </div>
                       </div>
-                      <div className="mt-1 flex flex-wrap gap-2 font-mono text-[10px] text-neutral-500">
-                        <span>生效：{n.effective_date || "2026-01-01"}</span>
-                        {n.supersedes_code && <span>替代：{n.supersedes_code}</span>}
-                      </div>
-                      <p className="mt-1 leading-relaxed text-neutral-600">{renderInlineCode(n.content)}</p>
+                      <p className="mt-1 text-[11px] text-neutral-600">{renderInlineCode(n.content)}</p>
                     </div>
                   ))}
                 </div>
-              </div>
+              </details>
             </div>
-          )}
 
-          {normSubView === "relations" && (
             <div className="rounded-xl border border-neutral-200 bg-white p-5">
               <div className="mb-3 flex items-center justify-between">
                 <h3 className="text-sm font-semibold text-neutral-900">
-                  语义记忆：跨模态异构关联图谱（代码模块 ↔ 业务域 ↔ 历史事故 ↔ 规范）
+                  实时情景记忆事件流（Episodic Stream）
                 </h3>
-                <span className="text-xs text-neutral-400">补充 AST 之外的非代码依赖与事故依据</span>
+                <span className="text-xs text-neutral-400">自动写入 · 向上归并</span>
               </div>
-              <div className="overflow-x-auto">
-                <table className="w-full border-collapse text-left text-xs">
-                  <thead>
-                    <tr className="border-b border-neutral-200 bg-neutral-50 text-neutral-600">
-                      <th className="px-3 py-2 font-medium">源实体</th>
-                      <th className="px-3 py-2 font-medium">关系</th>
-                      <th className="px-3 py-2 font-medium">目标实体</th>
-                      <th className="px-3 py-2 font-medium">依据出处</th>
-                      <th className="px-3 py-2 font-medium">可见权限</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {(memoryOverview.semantic_relations || []).map((rel) => (
-                      <tr key={rel.id} className="border-b border-neutral-100">
-                        <td className="px-3 py-2 font-mono text-neutral-900">{rel.source_entity}</td>
-                        <td className="px-3 py-2 text-neutral-600">{rel.relation}</td>
-                        <td className="px-3 py-2 font-mono text-neutral-900">{rel.target_entity}</td>
-                        <td className="px-3 py-2 font-mono text-neutral-500">{rel.source_ref}</td>
-                        <td className="px-3 py-2">
-                          <span className="rounded bg-neutral-100 px-1.5 py-0.5 text-[11px] text-neutral-700">
-                            {rel.access_role === "enterprise_only" ? "仅主管" : "全员"}
+              <div className="max-h-[430px] space-y-2.5 overflow-y-auto pr-1 text-xs">
+                {(memoryOverview.recent_episodes || []).map((ep) => {
+                  const typeLabel =
+                    ep.event_type === "verified_fix"
+                      ? "压测修复通过"
+                      : ep.event_type === "submission_defect"
+                      ? "压测缺陷拦截"
+                      : ep.event_type === "supervisor_review"
+                      ? "主管终审批注"
+                      : ep.event_type === "norm_evolution"
+                      ? "规范演进变更"
+                      : "历史事故复盘";
+                  const badgeCls =
+                    ep.event_type === "verified_fix"
+                      ? "bg-emerald-50 text-emerald-700"
+                      : ep.event_type === "submission_defect"
+                      ? "bg-red-50 text-red-700"
+                      : "bg-neutral-100 text-neutral-700";
+                  return (
+                    <div
+                      key={ep.id}
+                      className="rounded-lg border border-neutral-200 bg-neutral-50 p-3 space-y-1.5"
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-1.5">
+                        <div className="flex items-center gap-1.5">
+                          <span className={`rounded px-1.5 py-0.5 text-[10px] font-medium ${badgeCls}`}>
+                            {typeLabel}
                           </span>
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            </div>
-          )}
-
-          {normSubView === "sops" && (
-            <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-              {(memoryOverview.procedural_sops || []).map((sop) => (
-                <div key={sop.id} className="rounded-xl border border-neutral-200 bg-white p-5">
-                  <div className="flex items-center justify-between gap-2">
-                    <h4 className="text-sm font-semibold text-neutral-900">{sop.title}</h4>
-                    <span className="rounded bg-neutral-100 px-2 py-0.5 text-[11px] text-neutral-700">
-                      {sop.domain}
-                    </span>
-                  </div>
-                  <div className="mt-3 space-y-2 text-xs text-neutral-700">
-                    {(sop.steps || []).map((st, idx) => (
-                      <div key={idx} className="rounded-lg border border-neutral-200 bg-neutral-50 p-2.5">
-                        {renderInlineCode(st)}
+                          <span className="font-medium text-neutral-900">{ep.actor}</span>
+                        </div>
+                        <span className="font-mono text-[10px] text-neutral-400">
+                          {ep.created_at?.replace("T", " ").slice(0, 16)}
+                        </span>
                       </div>
-                    ))}
-                  </div>
-                  <div className="mt-2.5 font-mono text-[11px] text-neutral-500">
-                    溯源依据：{(sop.source_refs || []).join(" · ")}
-                  </div>
-                </div>
-              ))}
-            </div>
-          )}
-
-          {normSubView === "query" && (
-            <div className="rounded-xl border border-neutral-200 bg-white p-5 space-y-4">
-              <div>
-                <h3 className="text-sm font-semibold text-neutral-900">
-                  三层记忆路由检索、强制引用与 RBAC 越权拦截验证台
-                </h3>
-                <p className="mt-1 text-xs text-neutral-500">
-                  切换不同角色发起提问，实测新旧冲突消解、多跳图谱推理、有序 SOP 召回与高密规范越权拦截。
-                </p>
-              </div>
-
-              <div className="flex flex-wrap gap-2">
-                {[
-                  ["新旧冲突：手机号日志旧版允许吗？", "手机号日志还能打明文吗？去年旧版不是允许吗？", "intern"],
-                  ["跨模态多跳：改 claim_coupon 触发什么？", "改 app/service.py::claim_coupon 会关联什么事故和规范？", "intern"],
-                  ["程序记忆：高并发超卖排查步骤", "高并发优惠券超卖怎么排查步骤 SOP", "intern"],
-                  ["越权拦截（实习生查高密主库）", "核心生产双活主库 db-prod-master 切换阈值是多少？", "intern"],
-                  ["授权查看（主管查高密主库）", "核心生产双活主库 db-prod-master 切换阈值是多少？", "enterprise"],
-                ].map(([btnLabel, qText, qRole]) => (
-                  <button
-                    key={btnLabel}
-                    type="button"
-                    onClick={() => handleQueryMemory(qText, qRole)}
-                    className="rounded-lg border border-neutral-200 bg-neutral-50 px-2.5 py-1.5 text-xs font-medium text-neutral-700 hover:bg-neutral-100"
-                  >
-                    {btnLabel}
-                  </button>
-                ))}
-              </div>
-
-              <div className="flex flex-wrap gap-2">
-                <select
-                  value={memQueryRole}
-                  onChange={(e) => setMemQueryRole(e.target.value)}
-                  className="rounded-lg border border-neutral-300 px-3 py-2 text-xs font-medium text-neutral-800"
-                >
-                  <option value="intern">以实习生身份检索</option>
-                  <option value="enterprise">以企业主管身份检索</option>
-                </select>
-                <input
-                  type="text"
-                  value={memQueryText}
-                  onChange={(e) => setMemQueryText(e.target.value)}
-                  placeholder="输入检索问题..."
-                  className="flex-1 rounded-lg border border-neutral-300 px-3 py-2 text-xs"
-                />
-                <button
-                  type="button"
-                  onClick={() => handleQueryMemory()}
-                  disabled={loadingMemQuery}
-                  className="rounded-lg bg-neutral-900 px-4 py-2 text-xs font-semibold text-white hover:bg-neutral-800 disabled:opacity-60"
-                >
-                  {loadingMemQuery ? "检索中..." : "执行记忆检索"}
-                </button>
-              </div>
-
-              {memQueryResult && (
-                <div className="space-y-3 rounded-lg border border-neutral-200 bg-neutral-50 p-4 text-xs">
-                  <div className="flex flex-wrap items-center justify-between gap-2 border-b border-neutral-200 pb-2">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <span className="rounded bg-neutral-900 px-2 py-0.5 font-mono text-[11px] text-white">
-                        路由：{memQueryResult.route}
-                      </span>
-                      <span className="rounded bg-white px-2 py-0.5 font-mono text-[11px] text-neutral-700">
-                        身份：{memQueryResult.role}
-                      </span>
-                      {memQueryResult.blocked_restricted_count > 0 && (
-                        <span className="rounded bg-red-100 px-2 py-0.5 font-medium text-red-800">
-                          已拦截 {memQueryResult.blocked_restricted_count} 条高密越权条目
-                        </span>
-                      )}
+                      <p className="leading-relaxed text-neutral-700">
+                        {renderInlineCode(ep.why_abandoned)}
+                      </p>
+                      <div className="flex flex-wrap items-center justify-between gap-2 font-mono text-[10px] text-neutral-500">
+                        <span>依据：{ep.incident_ref || ep.rule_code}</span>
+                        {ep.consolidated_to && <span>归并至：{ep.consolidated_to}</span>}
+                      </div>
                     </div>
-                    <span className="font-mono text-[11px] tabular-nums text-neutral-500">
-                      耗时 {memQueryResult.latency_ms} ms
-                    </span>
-                  </div>
-
-                  <div className="whitespace-pre-wrap leading-relaxed text-neutral-800">
-                    {renderInlineCode(memQueryResult.answer_summary)}
-                  </div>
-
-                  {(memQueryResult.citations || []).length > 0 && (
-                    <div className="flex flex-wrap items-center gap-1.5 pt-1">
-                      <span className="text-[11px] font-medium text-neutral-500">强制引用出处：</span>
-                      {memQueryResult.citations.map((c, idx) => (
-                        <span
-                          key={idx}
-                          className="rounded border border-neutral-200 bg-white px-2 py-0.5 font-mono text-[11px] text-neutral-800"
-                        >
-                          {c}
-                        </span>
-                      ))}
-                    </div>
-                  )}
-                </div>
-              )}
+                  );
+                })}
+              </div>
             </div>
-          )}
+          </div>
         </div>
       )}
 

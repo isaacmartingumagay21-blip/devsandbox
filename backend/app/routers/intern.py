@@ -19,6 +19,11 @@ from app.engine.agents import (
     progressive_hint,
 )
 from app.engine.llm_router import get_session_telemetry, record_token_ledger
+from app.engine.memory_engine import (
+    detect_deprecated_code_patterns,
+    get_intern_memory_state,
+    record_submission_memory_lifecycle,
+)
 from app.engine.sandbox import run_isolated_harness
 from app.engine.scoring import (
     compute_score_delta,
@@ -139,6 +144,8 @@ def _serialize_session(bundle: Dict) -> Dict:
     telemetry = get_session_telemetry(row["id"])
     latest_report = json.loads(row["latest_report_json"] or "{}")
     latest_sub = subs[0] if subs else None
+    recalled_decisions = detect_deprecated_code_patterns(row["current_code"], row["lab_id"], record_hit=False)
+    intern_memory = get_intern_memory_state(row.get("user_id", ""))
 
     return {
         "session_id": row["id"],
@@ -184,6 +191,12 @@ def _serialize_session(bundle: Dict) -> Dict:
         if latest_sub
         else None,
         "telemetry": telemetry,
+        "memory_context": {
+            "recalled_decisions": recalled_decisions,
+            "intern_memory": intern_memory,
+            "paged_tokens": sum(len(d.get("why_abandoned", "")) for d in recalled_decisions) // 2,
+            "zero_extra_api": True,
+        },
         "supervisor_decision": row["supervisor_decision"],
         "supervisor_note": row["supervisor_note"],
         "isolation_label": ISOLATION_LABEL,
@@ -300,6 +313,7 @@ def get_progressive_hint(session_id: str, req: HintRequest, current_user: Dict =
         current_code=code,
         hint_level=req.level,
         budget_cny=float(row["budget_cny"]),
+        user_id=row.get("user_id", ""),
     )
 
     messages = json.loads(row["messages_json"] or "[]")
@@ -316,7 +330,18 @@ def get_progressive_hint(session_id: str, req: HintRequest, current_user: Dict =
             "UPDATE sessions SET hint_level_used = MAX(hint_level_used, ?), messages_json = ?, updated_at = ? WHERE id = ?",
             (req.level, json.dumps(messages, ensure_ascii=False), utc_now_iso(), session_id),
         )
-    return {"hint": hint_res, "messages": messages, "telemetry": get_session_telemetry(session_id)}
+    intern_memory = get_intern_memory_state(row.get("user_id", ""))
+    return {
+        "hint": hint_res,
+        "messages": messages,
+        "telemetry": get_session_telemetry(session_id),
+        "memory_context": {
+            "recalled_decisions": hint_res.get("recalled_decisions", []),
+            "intern_memory": intern_memory,
+            "paged_tokens": hint_res.get("paged_tokens", 0),
+            "zero_extra_api": True,
+        },
+    }
 
 
 @router.post("/sessions/{session_id}/submit")
@@ -461,6 +486,18 @@ def submit_code(session_id: str, req: SubmitCodeRequest, current_user: Dict = De
     # Advance pipeline step
     total_stages = len(lab["pipeline_stages"])
     next_step = total_stages - 1 if sandbox_res.get("passed") else min(total_stages - 2, max(1, row["current_step_idx"] + 1))
+
+    prev_code = prev_subs[0]["code"] if prev_subs else lab["starter_code"]
+    record_submission_memory_lifecycle(
+        user_id=row.get("user_id", ""),
+        intern_name=row["intern_name"],
+        session_id=session_id,
+        lab_id=row["lab_id"],
+        prev_code=prev_code,
+        new_code=req.code,
+        sandbox_passed=bool(sandbox_res.get("passed")),
+        detected_rules=list(sandbox_res.get("detected_rule_codes", [])),
+    )
 
     with db_session() as conn:
         conn.execute(

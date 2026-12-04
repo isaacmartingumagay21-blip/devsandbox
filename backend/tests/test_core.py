@@ -523,3 +523,48 @@ def test_layered_memory_consolidation_rbac_multihop_and_sop():
         sop_r = client.post(f"/api/enterprise/reports/{sid}/consolidate-sop", headers=ent_headers)
         assert sop_r.status_code == 200
         assert len(sop_r.json()["steps"]) == 4
+
+    # 5. Zero-API AST deprecated pattern detection, intern weakness lifecycle & 0.35x exponential decay
+    from app.engine.memory_engine import (
+        detect_deprecated_code_patterns,
+        get_intern_memory_state,
+        record_submission_memory_lifecycle,
+        record_supervisor_review_episode,
+    )
+
+    lab1 = GOLDEN_LABS["lab_concurrency_hotfix"]
+    buggy_hits = detect_deprecated_code_patterns(lab1["starter_code"], lab_id="lab_concurrency_hotfix", record_hit=False)
+    assert any(h["topic"] == "concurrency_stock" and h["incident_ref"] == "INC-2025-1112" for h in buggy_hits)
+    assert "BEGIN IMMEDIATE" in buggy_hits[0]["replacement_code"]
+
+    clean_hits = detect_deprecated_code_patterns(lab1["reference_code"], lab_id="lab_concurrency_hotfix", record_hit=False)
+    assert clean_hits == []
+
+    record_submission_memory_lifecycle(
+        user_id="user_student_demo",
+        intern_name="李同学",
+        session_id="sess_mem_life",
+        lab_id="lab_concurrency_hotfix",
+        prev_code=lab1["starter_code"],
+        new_code=lab1["starter_code"],
+        sandbox_passed=False,
+        detected_rules=["CWE-362"],
+    )
+    st_fail = get_intern_memory_state("user_student_demo")
+    assert any(s["topic"] == "concurrency_stock" and s["status"] == "reinforcing" and s["weakness_weight"] > 0.3 for s in st_fail)
+
+    record_submission_memory_lifecycle(
+        user_id="user_student_demo",
+        intern_name="李同学",
+        session_id="sess_mem_life",
+        lab_id="lab_concurrency_hotfix",
+        prev_code=lab1["starter_code"],
+        new_code=lab1["reference_code"],
+        sandbox_passed=True,
+        detected_rules=[],
+    )
+    st_pass = get_intern_memory_state("user_student_demo")
+    assert any(s["topic"] == "concurrency_stock" and s["status"] == "digested" and s["weakness_weight"] < 0.25 for s in st_pass)
+
+    ep_sup = record_supervisor_review_episode(sid, "approved", "并发原子锁实测通过，经验入库。", "王主管")
+    assert ep_sup.get("episode_id")

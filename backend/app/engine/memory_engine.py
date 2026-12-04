@@ -4,7 +4,9 @@
 3. Procedural Memory: Complete, ordered troubleshooting/engineering SOPs consolidated from verified episodes.
 """
 
+import ast
 from collections import deque
+import difflib
 import json
 import re
 import time
@@ -12,6 +14,29 @@ from typing import Any, Dict, List, Optional, Set, Tuple
 
 from app.database import db_session, new_id, utc_now_iso
 from app.engine.sanitizer import sanitize_text
+
+TOPIC_LABELS: Dict[str, str] = {
+    "concurrency_stock": "高并发原子事务与锁控制",
+    "sql_injection": "SQL 参数化防注入",
+    "phone_logging": "日志个人敏感信息脱敏",
+    "rate_limit_refund": "滑动窗口限流与契约边界",
+}
+
+LAB_DEFAULT_TOPICS: Dict[str, List[str]] = {
+    "lab_concurrency_hotfix": ["concurrency_stock"],
+    "lab_sqli_redaction": ["sql_injection", "phone_logging"],
+    "lab_ratelimit_api": ["rate_limit_refund"],
+}
+
+RULE_TO_TOPIC: Dict[str, str] = {
+    "CWE-362": "concurrency_stock",
+    "ENG-01": "concurrency_stock",
+    "CWE-89": "sql_injection",
+    "CWE-532": "phone_logging",
+    "ENG-02": "rate_limit_refund",
+    "ENG-03": "rate_limit_refund",
+    "SLA-2026-01": "rate_limit_refund",
+}
 
 
 TOPIC_PATTERNS: Dict[str, Tuple[str, ...]] = {
@@ -183,6 +208,27 @@ def upsert_norm_with_consolidation(
                 now,
             ),
         )
+        matched_topics = list(_detect_topics(f"{clean_code} {title} {sanitized['sanitized_text']}"))
+        ep_topic = matched_topics[0] if matched_topics else "custom_norm"
+        conn.execute(
+            """
+            INSERT INTO memory_episodes
+            (id, event_type, topic, actor, session_id, lab_id, rule_code, incident_ref,
+             why_abandoned, bad_code_snippet, good_code_snippet, consolidated_to, access_role, created_at)
+            VALUES (?, 'norm_evolution', ?, '企业研发主管', '', '', ?, ?, ?, '', ?, ?, ?, ?)
+            """,
+            (
+                new_id("ep"),
+                ep_topic,
+                f"{clean_code}@{conflict['next_version']}",
+                superseded_ref or clean_code,
+                conflict["reason"],
+                sanitized["sanitized_text"][:240],
+                superseded_ref or f"{clean_code}@{conflict['next_version']}",
+                role,
+                now,
+            ),
+        )
 
     return {
         "id": norm_id,
@@ -201,9 +247,17 @@ def upsert_norm_with_consolidation(
 
 
 def _route_query(query: str, requested_type: str) -> str:
-    if requested_type in ("episodic_history", "semantic_graph", "procedural_sop", "active_norms"):
+    if requested_type in (
+        "episodic_history",
+        "semantic_graph",
+        "procedural_sop",
+        "active_norms",
+        "decision_evolution",
+    ):
         return requested_type
     low = (query or "").lower()
+    if any(k in low for k in ("舍弃", "弃用", "换成了什么", "改用了什么", "改用什么", "新代码", "新写法")):
+        return "decision_evolution"
     if any(k in low for k in (".py", "::", "影响", "关联", "依赖", "属于什么域", "claim_coupon", "query_user_orders", "refundpolicy", "强制执行")):
         return "semantic_graph"
     if any(k in low for k in ("怎么做", "步骤", "sop", "流程", "排查流程", "加固步骤", "如何排查")):
@@ -228,6 +282,7 @@ def query_layered_memory(
         all_norms = [dict(r) for r in conn.execute("SELECT * FROM enterprise_norms").fetchall()]
         all_relations = [dict(r) for r in conn.execute("SELECT * FROM memory_relations").fetchall()]
         all_sops = [dict(r) for r in conn.execute("SELECT * FROM procedural_sops").fetchall()]
+        all_decisions = [dict(r) for r in conn.execute("SELECT * FROM decision_evolutions").fetchall()]
 
     # RBAC filter: strictly exclude enterprise_only entries when caller is intern
     blocked_restricted_count = 0
@@ -240,14 +295,54 @@ def query_layered_memory(
         visible_norms = [n for n in all_norms if n.get("access_role", "all") == "all"]
         visible_relations = [r for r in all_relations if r.get("access_role", "all") == "all"]
         visible_sops = [s for s in all_sops if s.get("access_role", "all") == "all"]
+        visible_decisions = [d for d in all_decisions if d.get("access_role", "all") == "all"]
     else:
         visible_norms = all_norms
         visible_relations = all_relations
         visible_sops = all_sops
+        visible_decisions = all_decisions
 
     matched_items: List[Dict[str, Any]] = []
     citations: List[str] = []
     graph_paths: List[str] = []
+
+    if route in ("decision_evolution", "episodic_history"):
+        scored_dec: List[Tuple[int, Dict[str, Any]]] = []
+        q_topics = _detect_topics(query)
+        for d in visible_decisions:
+            blob = (
+                f"{d['topic']} {d['title']} {d['code_symbol']} {d['deprecated_pattern_desc']} "
+                f"{d['why_abandoned']} {d['incident_ref']} {d['norm_citation']} {d['deprecated_code']} {d['replacement_code']}"
+            ).lower()
+            sc = sum(2 if t in d["code_symbol"].lower() or t in d["title"].lower() else 1 for t in terms if t in blob)
+            if d["topic"] in q_topics:
+                sc += 3
+            if sc > 0:
+                scored_dec.append((sc, d))
+        scored_dec.sort(key=lambda x: x[0], reverse=True)
+        dec_limit = 2 if route == "decision_evolution" else 1
+        if route == "decision_evolution":
+            for _sc, d in scored_dec[:dec_limit]:
+                cite = f"[{d['norm_citation']} · 依据 {d['incident_ref']}]"
+                citations.append(cite)
+                matched_items.append(
+                    {
+                        "layer": "决策演进 (Decision Evolution)",
+                        "topic": d["topic"],
+                        "code": d["norm_citation"],
+                        "version": d["norm_citation"].split("@")[-1] if "@" in d["norm_citation"] else "v1.0",
+                        "status": "active",
+                        "effective_date": d["updated_at"][:10],
+                        "supersedes_code": d.get("superseded_norm", ""),
+                        "incident_ref": d["incident_ref"],
+                        "why_abandoned": d["why_abandoned"],
+                        "deprecated_code": d["deprecated_code"],
+                        "replacement_code": d["replacement_code"],
+                        "title": d["title"],
+                        "content": f"弃用原因：{d['why_abandoned']}\n现行替代写法：\n{d['replacement_code']}",
+                        "citation": cite,
+                    }
+                )
 
     if route in ("episodic_history", "active_norms"):
         pool = visible_norms if route == "episodic_history" else [n for n in visible_norms if n.get("status", "active") == "active"]
@@ -391,26 +486,421 @@ def query_layered_memory(
     }
 
 
+def _check_ast_sql_injection(code: str) -> bool:
+    """Detect dynamic SQL string formatting passed into execute() or assigned to SQL variables via Python AST."""
+    has_dynamic_sql_expr = False
+    try:
+        tree = ast.parse(code)
+    except SyntaxError:
+        return bool(re.search(r"execute\(\s*f[\"']|\bSELECT\b[^\n]*\{[A-Za-z_]", code, re.IGNORECASE))
+
+    for node in ast.walk(tree):
+        if isinstance(node, ast.JoinedStr):
+            joined_txt = "".join(
+                v.value for v in node.values if isinstance(v, ast.Constant) and isinstance(v.value, str)
+            ).upper()
+            if any(kw in joined_txt for kw in ("SELECT ", "UPDATE ", "DELETE ", "WHERE ")):
+                has_dynamic_sql_expr = True
+                break
+        if isinstance(node, ast.Call):
+            func = node.func
+            func_name = func.attr if isinstance(func, ast.Attribute) else (func.id if isinstance(func, ast.Name) else "")
+            if func_name == "execute" and node.args:
+                arg0 = node.args[0]
+                if isinstance(arg0, (ast.JoinedStr, ast.BinOp)):
+                    has_dynamic_sql_expr = True
+                    break
+                if isinstance(arg0, ast.Call) and isinstance(arg0.func, ast.Attribute) and arg0.func.attr == "format":
+                    has_dynamic_sql_expr = True
+                    break
+    return has_dynamic_sql_expr
+
+
+def detect_deprecated_code_patterns(
+    code: str,
+    lab_id: str = "",
+    record_hit: bool = False,
+) -> List[Dict[str, Any]]:
+    """Zero-API local AST + structural detector matching submitted code against abandoned patterns."""
+    if not code or not code.strip():
+        return []
+
+    upper = code.upper()
+    low = code.lower()
+    matched_topics: List[str] = []
+
+    # 1. Concurrency: check-then-act (SELECT coupons + UPDATE coupons without BEGIN IMMEDIATE or atomic stock > 0)
+    if (
+        "SELECT" in upper
+        and "COUPONS" in upper
+        and "UPDATE COUPONS" in upper
+        and ("BEGIN IMMEDIATE" not in upper or "STOCK > 0" not in upper)
+    ):
+        matched_topics.append("concurrency_stock")
+
+    # 2. SQL Injection via AST / f-string / formatting
+    if _check_ast_sql_injection(code):
+        matched_topics.append("sql_injection")
+
+    # 3. Unmasked phone logging
+    if ("logger_fn" in low or "logger." in low) and "phone" in low:
+        if "****" not in code and "[:3]" not in code:
+            matched_topics.append("phone_logging")
+
+    # 4. Fixed-window / missing validation in rate-limit & refund policy
+    if lab_id == "lab_ratelimit_api" or "check_rate_limit" in low or "handle_refund_query" in low:
+        has_sliding = "popleft" in low and "window_sec" in low
+        has_neg_guard = ("< 0" in code or "<= 0" in code or "order_days < 0" in low) and "not is_opened" in low
+        if not has_sliding or not has_neg_guard:
+            matched_topics.append("rate_limit_refund")
+
+    if not matched_topics:
+        return []
+
+    placeholders = ",".join("?" for _ in matched_topics)
+    with db_session() as conn:
+        rows = conn.execute(
+            f"SELECT * FROM decision_evolutions WHERE access_role = 'all' AND topic IN ({placeholders})",
+            tuple(matched_topics),
+        ).fetchall()
+        sops_map = {
+            r["id"]: json.loads(r["steps_json"] or "[]")
+            for r in conn.execute("SELECT id, steps_json FROM procedural_sops").fetchall()
+        }
+        out: List[Dict[str, Any]] = []
+        for r in rows:
+            item = dict(r)
+            if record_hit:
+                conn.execute(
+                    "UPDATE decision_evolutions SET helped_intern_count = helped_intern_count + 1 WHERE id = ?",
+                    (item["id"],),
+                )
+                item["helped_intern_count"] = int(item.get("helped_intern_count", 0)) + 1
+            item["sop_steps"] = sops_map.get(item.get("linked_sop_id", ""), [])
+            out.append(item)
+
+    order_map = {t: i for i, t in enumerate(matched_topics)}
+    out.sort(key=lambda d: order_map.get(d["topic"], 99))
+    return out
+
+
+def get_intern_memory_state(user_id: str) -> List[Dict[str, Any]]:
+    """Return personal growth & mastery decay state (scoped purely to teaching feedback)."""
+    if not user_id:
+        return []
+    with db_session() as conn:
+        rows = conn.execute(
+            "SELECT * FROM intern_memory_states WHERE user_id = ? ORDER BY weakness_weight DESC, updated_at DESC",
+            (user_id,),
+        ).fetchall()
+    return [dict(r) for r in rows]
+
+
+def build_dynamic_working_memory_slot(
+    user_id: str,
+    code: str,
+    lab_id: str,
+    include_replacement_code: bool = False,
+    record_hit: bool = True,
+) -> Dict[str, Any]:
+    """Dual-zone working memory paging: never mutates static Prefix Cache; appends compact tail recall."""
+    t0 = time.perf_counter()
+    recalled = detect_deprecated_code_patterns(code, lab_id=lab_id, record_hit=record_hit)
+    intern_mem = get_intern_memory_state(user_id)
+
+    slot_lines: List[str] = []
+    if recalled:
+        slot_lines.append("<working_memory_recall>")
+        for d in recalled[:2]:
+            slot_lines.append(
+                f"- [团队演进记忆 · {d['norm_citation']} · 关联 {d['incident_ref']}] {d['title']} | 舍弃原因：{d['why_abandoned']}"
+            )
+            if include_replacement_code:
+                slot_lines.append(f"  现行标准替代片段：\n{d['replacement_code']}")
+            else:
+                slot_lines.append("  教学约束：先结合上述事故背景引导实习生自行推导，不要直接给出完整答案代码。")
+        for m in intern_mem:
+            if float(m.get("weakness_weight", 0.0)) >= 0.25:
+                slot_lines.append(
+                    f"- [个人成长档案 · {m['topic_label']}] 连续踩坑 {m['error_streak']} 次（权重 {m['weakness_weight']}），请重点拆解边界原理。"
+                )
+        slot_lines.append("</working_memory_recall>")
+
+    prompt_slot = "\n".join(slot_lines)
+    paged_tokens = max(0, len(prompt_slot) // 2)
+    return {
+        "prompt_slot": prompt_slot,
+        "recalled_decisions": recalled,
+        "intern_memory": intern_mem,
+        "paged_tokens": paged_tokens,
+        "local_latency_ms": round((time.perf_counter() - t0) * 1000.0, 2),
+    }
+
+
+def _extract_diff_snippets(prev_code: str, new_code: str) -> Tuple[str, str]:
+    """Extract concise removed/added code blocks locally using difflib (0 API calls)."""
+    removed: List[str] = []
+    added: List[str] = []
+    for line in difflib.ndiff((prev_code or "").splitlines(), (new_code or "").splitlines()):
+        if line.startswith("- ") and len(removed) < 8:
+            removed.append(line[2:])
+        elif line.startswith("+ ") and len(added) < 8:
+            added.append(line[2:])
+    bad = "\n".join(removed) if removed else "\n".join((prev_code or "").splitlines()[:6])
+    good = "\n".join(added) if added else "\n".join((new_code or "").splitlines()[:6])
+    return bad, good
+
+
+def record_submission_memory_lifecycle(
+    user_id: str,
+    intern_name: str,
+    session_id: str,
+    lab_id: str,
+    prev_code: str,
+    new_code: str,
+    sandbox_passed: bool,
+    detected_rules: List[str],
+) -> Dict[str, Any]:
+    """Write episode + update intern mastery decay (0.35x on independent pass) locally with 0 API calls."""
+    hit_topics: List[str] = []
+    for rc in detected_rules or []:
+        t = RULE_TO_TOPIC.get(str(rc).upper())
+        if t and t not in hit_topics:
+            hit_topics.append(t)
+    default_topics = LAB_DEFAULT_TOPICS.get(lab_id, ["concurrency_stock"])
+    if not hit_topics:
+        hit_topics = list(default_topics)
+
+    now = utc_now_iso()
+    ep_ids: List[str] = []
+    bad_snip, good_snip = _extract_diff_snippets(prev_code, new_code)
+
+    with db_session() as conn:
+        if not sandbox_passed:
+            for t in hit_topics[:2]:
+                eid = new_id("ep")
+                ep_ids.append(eid)
+                conn.execute(
+                    """
+                    INSERT INTO memory_episodes
+                    (id, event_type, topic, actor, session_id, lab_id, rule_code, incident_ref,
+                     why_abandoned, bad_code_snippet, good_code_snippet, consolidated_to, access_role, created_at)
+                    VALUES (?, 'submission_defect', ?, ?, ?, ?, ?, ?, ?, ?, '', ?, 'all', ?)
+                    """,
+                    (
+                        eid,
+                        t,
+                        intern_name,
+                        session_id,
+                        lab_id,
+                        ",".join(detected_rules or [t]),
+                        session_id,
+                        f"实战提交触发 {', '.join(detected_rules) if detected_rules else TOPIC_LABELS.get(t, t)}，未通过隔离压测校验。",
+                        bad_snip or new_code[:240],
+                        f"dec_{t}",
+                        now,
+                    ),
+                )
+                if user_id:
+                    cur = conn.execute(
+                        "SELECT * FROM intern_memory_states WHERE user_id = ? AND topic = ?",
+                        (user_id, t),
+                    ).fetchone()
+                    old_streak = int(cur["error_streak"]) if cur else 0
+                    old_pass = int(cur["pass_count"]) if cur else 0
+                    old_w = float(cur["weakness_weight"]) if cur else 0.0
+                    new_w = min(1.0, round(old_w + 0.45, 3))
+                    reason = (
+                        f"会话 {session_id[-4:]} 压测暴露问题（{', '.join(detected_rules) or TOPIC_LABELS.get(t, t)}），"
+                        "导师已自动增强相关原理提示力度"
+                    )
+                    conn.execute(
+                        """
+                        INSERT INTO intern_memory_states
+                        (user_id, topic, topic_label, error_streak, pass_count, weakness_weight, status, last_reason, updated_at)
+                        VALUES (?, ?, ?, ?, ?, ?, 'reinforcing', ?, ?)
+                        ON CONFLICT(user_id, topic) DO UPDATE SET
+                            error_streak = excluded.error_streak,
+                            weakness_weight = excluded.weakness_weight,
+                            status = excluded.status,
+                            last_reason = excluded.last_reason,
+                            updated_at = excluded.updated_at
+                        """,
+                        (user_id, t, TOPIC_LABELS.get(t, t), old_streak + 1, old_pass, new_w, reason, now),
+                    )
+        else:
+            primary_topic = default_topics[0]
+            eid = new_id("ep")
+            ep_ids.append(eid)
+            conn.execute(
+                """
+                INSERT INTO memory_episodes
+                (id, event_type, topic, actor, session_id, lab_id, rule_code, incident_ref,
+                 why_abandoned, bad_code_snippet, good_code_snippet, consolidated_to, access_role, created_at)
+                VALUES (?, 'verified_fix', ?, ?, ?, ?, 'PASSED', ?, ?, ?, ?, ?, 'all', ?)
+                """,
+                (
+                    eid,
+                    primary_topic,
+                    intern_name,
+                    session_id,
+                    lab_id,
+                    session_id,
+                    "通过本地沙箱高并发/安全回归实测，已自动截取改前旧写法与改后有效实现。",
+                    bad_snip,
+                    good_snip,
+                    f"dec_{primary_topic}",
+                    now,
+                ),
+            )
+            for t in default_topics:
+                dec_row = conn.execute(
+                    "SELECT id, linked_sop_id FROM decision_evolutions WHERE topic = ?",
+                    (t,),
+                ).fetchone()
+                if dec_row:
+                    conn.execute(
+                        "UPDATE decision_evolutions SET source_episode_count = source_episode_count + 1, updated_at = ? WHERE id = ?",
+                        (now, dec_row["id"]),
+                    )
+                    if dec_row["linked_sop_id"]:
+                        sop_row = conn.execute(
+                            "SELECT source_refs_json FROM procedural_sops WHERE id = ?",
+                            (dec_row["linked_sop_id"],),
+                        ).fetchone()
+                        if sop_row:
+                            refs = json.loads(sop_row["source_refs_json"] or "[]")
+                            if session_id not in refs:
+                                refs = (refs + [session_id])[-8:]
+                                conn.execute(
+                                    "UPDATE procedural_sops SET source_refs_json = ? WHERE id = ?",
+                                    (json.dumps(refs, ensure_ascii=False), dec_row["linked_sop_id"]),
+                                )
+                if user_id:
+                    cur = conn.execute(
+                        "SELECT * FROM intern_memory_states WHERE user_id = ? AND topic = ?",
+                        (user_id, t),
+                    ).fetchone()
+                    old_pass = int(cur["pass_count"]) if cur else 0
+                    old_w = float(cur["weakness_weight"]) if cur else 0.0
+                    # Exponential decay forgetting: old mistakes fade out once mastered independently
+                    new_w = round(old_w * 0.35, 3)
+                    next_status = "digested" if new_w < 0.25 else "reinforcing"
+                    reason = "已独立通过隔离压测，旧错权重按 0.35x 指数衰减淡出（仅作本人教学反馈，不计入考核评分）"
+                    conn.execute(
+                        """
+                        INSERT INTO intern_memory_states
+                        (user_id, topic, topic_label, error_streak, pass_count, weakness_weight, status, last_reason, updated_at)
+                        VALUES (?, ?, ?, 0, ?, ?, ?, ?, ?)
+                        ON CONFLICT(user_id, topic) DO UPDATE SET
+                            error_streak = 0,
+                            pass_count = excluded.pass_count,
+                            weakness_weight = excluded.weakness_weight,
+                            status = excluded.status,
+                            last_reason = excluded.last_reason,
+                            updated_at = excluded.updated_at
+                        """,
+                        (user_id, t, TOPIC_LABELS.get(t, t), old_pass + 1, new_w, next_status, reason, now),
+                    )
+
+    return {"episode_ids": ep_ids, "sandbox_passed": sandbox_passed, "topics": hit_topics}
+
+
+def record_supervisor_review_episode(
+    session_id: str,
+    decision: str,
+    note: str,
+    supervisor_name: str = "王主管",
+) -> Dict[str, Any]:
+    """Capture supervisor final review verdict & sanitized note directly into the unified Episodic stream."""
+    sanitized_note = sanitize_text((note or "").strip() or ("主管验收准予交付" if decision == "approved" else "主管退回补强"))["sanitized_text"]
+    now = utc_now_iso()
+    with db_session() as conn:
+        row = conn.execute(
+            """
+            SELECT s.id, s.intern_name, s.current_code, t.lab_id
+            FROM sessions s
+            JOIN tasks t ON s.task_id = t.id
+            WHERE s.id = ?
+            """,
+            (session_id,),
+        ).fetchone()
+        if not row:
+            return {}
+        lab_id = row["lab_id"]
+        topics = LAB_DEFAULT_TOPICS.get(lab_id, ["concurrency_stock"])
+        primary_topic = topics[0]
+        eid = new_id("ep")
+        conn.execute(
+            """
+            INSERT INTO memory_episodes
+            (id, event_type, topic, actor, session_id, lab_id, rule_code, incident_ref,
+             why_abandoned, bad_code_snippet, good_code_snippet, consolidated_to, access_role, created_at)
+            VALUES (?, 'supervisor_review', ?, ?, ?, ?, ?, ?, ?, '', '', ?, 'all', ?)
+            """,
+            (
+                eid,
+                primary_topic,
+                supervisor_name,
+                session_id,
+                lab_id,
+                decision.upper(),
+                session_id,
+                f"[主管终审:{'通过' if decision == 'approved' else '退回'}] {sanitized_note}",
+                f"dec_{primary_topic}",
+                now,
+            ),
+        )
+        conn.execute(
+            "UPDATE decision_evolutions SET source_episode_count = source_episode_count + 1, updated_at = ? WHERE topic = ?",
+            (now, primary_topic),
+        )
+    return {"episode_id": eid, "topic": primary_topic, "decision": decision}
+
+
 def get_memory_overview(role: str = "enterprise") -> Dict[str, Any]:
-    """Return full three-layer memory snapshot filtered by role."""
+    """Return unified multi-layer memory pipeline overview filtered by RBAC role."""
     with db_session() as conn:
         norms = [dict(r) for r in conn.execute("SELECT * FROM enterprise_norms ORDER BY status ASC, is_custom DESC, effective_date DESC, code ASC").fetchall()]
         rels = [dict(r) for r in conn.execute("SELECT * FROM memory_relations ORDER BY created_at DESC, id ASC").fetchall()]
         sops = [dict(r) for r in conn.execute("SELECT * FROM procedural_sops ORDER BY created_at DESC").fetchall()]
+        decisions = [dict(r) for r in conn.execute("SELECT * FROM decision_evolutions ORDER BY helped_intern_count DESC, updated_at DESC").fetchall()]
+        episodes = [dict(r) for r in conn.execute("SELECT * FROM memory_episodes ORDER BY created_at DESC LIMIT 20").fetchall()]
 
     if role != "enterprise":
         norms = [n for n in norms if n.get("access_role", "all") == "all"]
         rels = [r for r in rels if r.get("access_role", "all") == "all"]
         sops = [s for s in sops if s.get("access_role", "all") == "all"]
+        decisions = [d for d in decisions if d.get("access_role", "all") == "all"]
+        episodes = [e for e in episodes if e.get("access_role", "all") == "all"]
 
     for n in norms:
         n["is_redline"] = bool(n["is_redline"])
         n["is_custom"] = bool(n["is_custom"])
+    sops_by_id: Dict[str, Dict[str, Any]] = {}
     for s in sops:
         s["steps"] = json.loads(s.pop("steps_json") or "[]")
         s["source_refs"] = json.loads(s.pop("source_refs_json") or "[]")
+        sops_by_id[s["id"]] = s
+
+    for d in decisions:
+        sop_obj = sops_by_id.get(d.get("linked_sop_id", ""), {})
+        d["sop_title"] = sop_obj.get("title", "")
+        d["sop_steps"] = sop_obj.get("steps", [])
+        d["relation_chain"] = f"{d['code_symbol']} ↔ {d['incident_ref']} ↔ {d['norm_citation']}"
+
+    pipeline_funnel = {
+        "episodes_count": len(episodes),
+        "decisions_count": len(decisions),
+        "sops_count": len(sops),
+        "helped_interns_total": sum(int(d.get("helped_intern_count", 0)) for d in decisions),
+        "external_api_calls": 0,
+    }
 
     return {
+        "pipeline_funnel": pipeline_funnel,
+        "decision_evolutions": decisions,
+        "recent_episodes": episodes,
         "episodic_norms": norms,
         "semantic_relations": rels,
         "procedural_sops": sops,

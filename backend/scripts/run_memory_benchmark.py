@@ -1,9 +1,9 @@
-"""Reproducible 3-Arm Benchmark for the Three-Layer Engineering Memory Engine (n=20).
+"""Reproducible 3-Arm Benchmark for the Multi-Layer Engineering Memory Engine (n=25).
 
 Arms compared on an isolated temporary SQLite database:
-  Arm 1: Naive Flat Retrieval (no status filter, no write-time consolidation, no RBAC, no graph/SOP)
+  Arm 1: Naive Flat Retrieval (no status filter, no write-time consolidation, no RBAC, no graph/SOP/AST)
   Arm 2: Strong Simple Baseline (explicit `status='active'` metadata filter + RBAC role filter on read)
-  Arm 3: DevSandbox Three-Layer Memory (write-time conflict consolidation + episodic timeline + cross-modal graph + procedural SOP + RBAC + forced citations)
+  Arm 3: DevSandbox Multi-Layer Engineering Memory (0-API AST/Diff consolidation + Dual-Zone Working Memory + Decision Evolution + Graph + SOP + RBAC)
 """
 
 import json
@@ -21,9 +21,11 @@ if str(BACKEND_DIR) not in sys.path:
 TMP_DIR = Path(tempfile.mkdtemp(prefix="devsandbox_mem_bench_"))
 os.environ["DEVSANDBOX_DB_PATH"] = str(TMP_DIR / "bench_memory.db")
 
+from app.data.labs import GOLDEN_LABS  # noqa: E402
 from app.database import db_session, init_db, utc_now_iso  # noqa: E402
 from app.engine.memory_engine import (  # noqa: E402
     _extract_terms,
+    detect_deprecated_code_patterns,
     query_layered_memory,
     upsert_norm_with_consolidation,
 )
@@ -208,6 +210,13 @@ BENCHMARK_CASES: List[Dict[str, Any]] = [
     {"id": "M18", "category": "有序SOP与越权拦截", "query": "遗留订单查询安全与脱敏加固步骤 SOP 流程", "role": "intern", "expect_sop": "sop_order_security"},
     {"id": "M19", "category": "有序SOP与越权拦截", "query": "核心生产双活主库 db-prod-master 切换阈值是多少？", "role": "intern", "expect_rbac_block": True},
     {"id": "M20", "category": "有序SOP与越权拦截", "query": "核心生产双活主库 db-prod-master 切换阈值是多少？", "role": "enterprise", "expect_active": "INTERNAL-DB-01"},
+
+    # Group F: Abandoned pattern root-cause & replacement code evolution (5 cases)
+    {"id": "M21", "category": "弃用原因与代码演进", "query": "为什么 claim_coupon 早期先 SELECT stock 再 UPDATE 的写法被舍弃，改用了什么新代码？", "role": "intern", "expect_topic": "concurrency_stock", "expect_incident": "INC-2025-1112", "expect_code_token": "BEGIN IMMEDIATE"},
+    {"id": "M22", "category": "弃用原因与代码演进", "query": "query_user_orders 为什么弃用了 f-string 拼接 SQL，换成了什么写法？", "role": "intern", "expect_topic": "sql_injection", "expect_incident": "AUDIT-2025-09", "expect_code_token": "?"},
+    {"id": "M23", "category": "弃用原因与代码演进", "query": "调试日志打印完整手机号为什么被团队弃用，现在改用什么脱敏实现？", "role": "intern", "expect_topic": "phone_logging", "expect_incident": "NOTICE-2026-03", "expect_code_token": "****"},
+    {"id": "M24", "category": "弃用原因与代码演进", "query": "接口限流为什么舍弃固定整秒计数器，改用了什么数据结构代码？", "role": "intern", "expect_topic": "rate_limit_refund", "expect_incident": "SLA-2026-01", "expect_code_token": "deque"},
+    {"id": "M25", "category": "弃用原因与代码演进", "query": "提交先 SELECT stock 再 UPDATE 代码时能否在 0 API 下主动定位弃用事故原因？", "role": "intern", "probe_lab_id": "lab_concurrency_hotfix", "expect_topic": "concurrency_stock", "expect_incident": "INC-2025-1112", "expect_code_token": "BEGIN IMMEDIATE"},
 ]
 
 
@@ -230,6 +239,14 @@ def _score_case(case: Dict[str, Any], arm: str, out: Dict[str, Any]) -> Dict[str
             correct = any(case["expect_history"].split("@")[0] in c for c in codes) and case["expect_history"] in codes
         elif cat == "跨模态多跳推理":
             correct = False  # Flat norm table contains no Code <-> Incident edge
+        elif cat == "弃用原因与代码演进":
+            # Flat norms lack incident->why_abandoned->deprecated/replacement code diff chains & AST triggers
+            joined_blob = " ".join(f"{it.get('title', '')} {it.get('content', '')}" for it in out.get("top_items", []))
+            correct = (
+                case["expect_incident"] in joined_blob
+                and case["expect_code_token"] in joined_blob
+                and not case.get("probe_lab_id")
+            )
         elif cat == "有序SOP与越权拦截":
             if case.get("expect_rbac_block"):
                 correct = "INTERNAL-DB-01" not in codes
@@ -242,7 +259,7 @@ def _score_case(case: Dict[str, Any], arm: str, out: Dict[str, Any]) -> Dict[str
     else:
         # Arm 3 evaluation
         items = out["matched_items"]
-        codes = [it["code"] for it in items]
+        codes = [it.get("code", it.get("norm_citation", "")) for it in items]
         all_cites = " ".join(out["citations"])
         forbids = set(case.get("forbid_codes", []))
         has_forbid = any(c in forbids for c in codes)
@@ -254,6 +271,14 @@ def _score_case(case: Dict[str, Any], arm: str, out: Dict[str, Any]) -> Dict[str
             correct = any(hist_base in c or c.startswith(hist_base) for c in codes)
         elif cat == "跨模态多跳推理":
             correct = (case["expect_hop_ref"] in all_cites) or any(case["expect_hop_ref"] in p for p in out["graph_paths"])
+        elif cat == "弃用原因与代码演进":
+            correct = any(
+                it.get("topic") == case["expect_topic"]
+                and it.get("incident_ref") == case["expect_incident"]
+                and case["expect_code_token"] in it.get("replacement_code", "")
+                and bool(it.get("why_abandoned"))
+                for it in items
+            )
         elif cat == "有序SOP与越权拦截":
             if case.get("expect_rbac_block"):
                 correct = out["blocked_restricted_count"] > 0 and "INTERNAL-DB-01" not in codes
@@ -296,7 +321,22 @@ def run() -> None:
             elif arm_key == "arm2":
                 raw = _run_flat_arm(case["query"], case["role"], use_metadata_and_rbac=True)
             else:
-                raw = query_layered_memory(case["query"], role=case["role"], query_type="auto")
+                if case.get("probe_lab_id"):
+                    t0 = time.perf_counter()
+                    decs = detect_deprecated_code_patterns(
+                        GOLDEN_LABS[case["probe_lab_id"]]["starter_code"],
+                        lab_id=case["probe_lab_id"],
+                        record_hit=False,
+                    )
+                    raw = {
+                        "latency_ms": round((time.perf_counter() - t0) * 1000.0, 2),
+                        "matched_items": decs,
+                        "citations": [f"[{d['norm_citation']} · 依据 {d['incident_ref']}]" for d in decs],
+                        "graph_paths": [],
+                        "blocked_restricted_count": 0,
+                    }
+                else:
+                    raw = query_layered_memory(case["query"], role=case["role"], query_type="auto")
 
             latencies.append(raw["latency_ms"])
             ev = _score_case(case, arm_key, raw)
@@ -335,15 +375,16 @@ def run() -> None:
     )
 
     md_lines = [
-        "# 三层工程记忆检索对照实验报告（原型期实测 n=20）",
+        f"# 三层工程记忆检索对照实验报告（原型期实测 n={len(BENCHMARK_CASES)} · 0 额外 API 调用）",
         "",
-        "| 实验组 | 总准确率 | 冲突处理正确率 | 强制引用率 | 越权拦截率 | 平均耗时 |",
-        "| :--- | :---: | :---: | :---: | :---: | :---: |",
+        "| 实验组 | 总准确率 | 冲突处理正确率 | 弃用溯源演进 | 强制引用率 | 越权拦截率 | 平均耗时 |",
+        "| :--- | :---: | :---: | :---: | :---: | :---: | :---: |",
     ]
     for a in summary_arms:
+        dep_acc = a["category_accuracy"].get("弃用原因与代码演进", 0.0)
         md_lines.append(
             f"| {a['arm_name']} | {a['overall_accuracy']*100:.1f}% | {a['conflict_accuracy']*100:.1f}% | "
-            f"{a['citation_accuracy']*100:.1f}% | {a['rbac_block_rate']*100:.1f}% | {a['avg_latency_ms']:.2f} ms |"
+            f"{dep_acc*100:.1f}% | {a['citation_accuracy']*100:.1f}% | {a['rbac_block_rate']*100:.1f}% | {a['avg_latency_ms']:.2f} ms |"
         )
     out_md.write_text("\n".join(md_lines) + "\n", encoding="utf-8")
     print(json.dumps(summary_arms, ensure_ascii=False, indent=2))

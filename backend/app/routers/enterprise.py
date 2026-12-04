@@ -17,6 +17,7 @@ from app.engine.memory_engine import (
     consolidate_session_to_sop,
     get_memory_overview,
     query_layered_memory,
+    record_supervisor_review_episode,
     upsert_norm_with_consolidation,
 )
 from app.engine.sanitizer import sanitize_text
@@ -318,6 +319,12 @@ def submit_supervisor_decision(
             """,
             (req.decision, req.note.strip(), utc_now_iso(), session_id),
         )
+    record_supervisor_review_episode(
+        session_id=session_id,
+        decision=req.decision,
+        note=req.note,
+        supervisor_name=_user.get("display_name", "王主管"),
+    )
     return {"session_id": session_id, "supervisor_decision": req.decision, "supervisor_note": req.note.strip()}
 
 

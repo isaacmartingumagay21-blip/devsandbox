@@ -148,6 +148,7 @@ export default function InternWorkbench({
   const [qaTimedOutMap, setQaTimedOutMap] = useState({});
 
   const [certOpen, setCertOpen] = useState(false);
+  const [drawerTabReq, setDrawerTabReq] = useState(null);
   const chatEndRef = useRef(null);
   const gutterRef = useRef(null);
   const initializedRef = useRef(false);
@@ -319,6 +320,7 @@ export default function InternWorkbench({
         ...prev,
         messages: res.messages,
         telemetry: res.telemetry,
+        memory_context: res.memory_context || prev.memory_context,
         current_step_idx: Math.max(prev.current_step_idx || 0, 1),
       }));
     } catch (err) {
@@ -342,6 +344,7 @@ export default function InternWorkbench({
         ...prev,
         messages: res.messages,
         telemetry: res.telemetry,
+        memory_context: res.memory_context || prev.memory_context,
         hint_level_used: Math.max(prev.hint_level_used || 0, level),
       }));
     } catch (err) {
@@ -1213,6 +1216,26 @@ export default function InternWorkbench({
               </div>
             )}
 
+            {(session.memory_context?.recalled_decisions || []).length > 0 && (
+              <div className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-200 bg-amber-50/70 px-3 py-2 text-xs text-neutral-800">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="rounded bg-amber-100 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-amber-900">
+                    团队经验唤醒 · {session.memory_context.recalled_decisions[0].incident_ref}
+                  </span>
+                  <span className="font-medium text-neutral-800">
+                    {session.memory_context.recalled_decisions[0].title}
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setDrawerTabReq({ tab: "memory", ts: Date.now() })}
+                  className="rounded-md border border-neutral-300 bg-white px-2.5 py-1 text-[11px] font-medium text-neutral-800 hover:bg-neutral-50"
+                >
+                  查看为什么弃用旧写法
+                </button>
+              </div>
+            )}
+
             {/* Multi-File Project Tree + Editor Split */}
             <div className="flex flex-col overflow-hidden rounded-xl border border-slate-300 md:flex-row">
               {projectFiles.length > 0 && (
@@ -1681,7 +1704,7 @@ export default function InternWorkbench({
       )}
 
       {/* Right-Edge Collapsible Slide-Over Drawer (Hidden Until Clicked) */}
-      <TelemetryDrawer session={session} />
+      <TelemetryDrawer session={session} externalTabRequest={drawerTabReq} />
 
       <CertificateModal
         open={certOpen}

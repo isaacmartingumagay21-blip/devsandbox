@@ -223,6 +223,7 @@ def build() -> None:
           <td class="num">{m['conflict_accuracy']*100:.1f}%</td>
           <td class="num">{cats.get('跨时间历史回溯', 0)*100:.1f}%</td>
           <td class="num">{cats.get('跨模态多跳推理', 0)*100:.1f}%</td>
+          <td class="num">{cats.get('弃用原因与代码演进', 0)*100:.1f}%</td>
           <td class="num">{m['citation_accuracy']*100:.1f}%</td>
           <td class="num">{m['rbac_block_rate']*100:.1f}%</td>
           <td class="num">{m['avg_latency_ms']:.2f} ms</td>
@@ -643,25 +644,26 @@ def build() -> None:
   </div>
 </div>
 
-<h3>2.3 数据库持久化设计与双角色权限控制（SQLite 7 表）</h3>
-<p>系统基于内置 SQLite（开启 WAL 模式，位于 <code>backend/data/devsandbox.db</code>）持久化全部业务状态，并在接口层实施 PBKDF2-HMAC-SHA256 加盐哈希鉴权与 401/403 RBAC 角色隔离：</p>
+<h3>2.3 数据库持久化设计与双维度多层记忆流水线（0 额外 API 开销）</h3>
+<p>系统基于内置 SQLite（开启 WAL 模式，位于 <code>backend/data/devsandbox.db</code>）持久化全部业务状态，并在 <strong>0 额外外部大模型 API 调用</strong>下完成记忆的写入、归并、提炼、按需唤醒与衰减遗忘：</p>
 <table>
   <thead>
     <tr>
-      <th style="width:18%;">数据表名</th>
-      <th style="width:44%;">核心字段</th>
-      <th style="width:38%;">业务职责</th>
+      <th style="width:20%;">数据表 / 记忆层</th>
+      <th style="width:42%;">核心字段</th>
+      <th style="width:38%;">业务职责与流转关系</th>
     </tr>
   </thead>
   <tbody>
-    <tr><td><code>users</code> / <code>auth_tokens</code></td><td>id, username, password_hash, role (<code>intern</code>/<code>enterprise</code>), token, expires_at</td><td>双角色注册登录、随机盐 PBKDF2 密码校验与 7 天令牌管理</td></tr>
-    <tr><td><code>enterprise_norms</code></td><td>code, title, severity, content, is_redline, is_custom</td><td>OWASP/CWE 基线规范及企业脱敏后私有规范库（动态构成静态前缀）</td></tr>
-    <tr><td><code>tasks</code></td><td>lab_id, project_state, mode, weights_json, redlines_json, budget_cny, invite_code</td><td>企业发布的三态实训/考核任务、权重配置与考核口令</td></tr>
-    <tr><td><code>sessions</code></td><td>user_id, intern_name, messages_json, qa_questions_json, supervisor_decision</td><td>实名归属会话、多轮对话、追问评估与主管终审签批结论</td></tr>
-    <tr><td><code>submissions</code></td><td>round_no, diff_text, gate_passed, sandbox_output_json, agent_review_json, delivery_ready</td><td>每轮代码提交、隔离压测实据、4-Agent 工具轨迹与交付准入状态</td></tr>
-    <tr><td><code>token_ledger</code></td><td>agent_name, model, prompt_tokens, cache_hit_tokens, cost_cny, latency_ms, saved_by_gate_tokens</td><td>精确到每次 Agent 调用的词元账本，支撑玻璃盒观测与 ROI 核算</td></tr>
+    <tr><td><code>users</code> / <code>auth_tokens</code></td><td>username, password_hash, role (<code>intern</code>/<code>enterprise</code>), token</td><td>双角色注册登录、PBKDF2-HMAC-SHA256 校验与 RBAC 角色隔离</td></tr>
+    <tr><td><code>memory_episodes</code><br/>（情景记忆流）</td><td>event_type, topic, actor, why_abandoned, bad/good_code_snippet, consolidated_to</td><td>自动捕获沙箱缺陷/通过 diff、主管终审批注与规范变更，保留原始事实</td></tr>
+    <tr><td><code>decision_evolutions</code><br/>（语义决策演进）</td><td>code_symbol, deprecated_code, replacement_code, why_abandoned, incident_ref, linked_sop_id</td><td>通过本地 Python AST + <code>difflib</code> 从事件流提炼“为什么弃用旧写法→改用何种新代码”</td></tr>
+    <tr><td><code>procedural_sops</code> / <code>memory_relations</code></td><td>steps_json, source_refs_json, source_entity, target_entity, access_role</td><td>跨模态异构图谱（补充 AST 之外的业务/事故关联）与标准化 4 步排障 SOP</td></tr>
+    <tr><td><code>intern_memory_states</code><br/>（个人成长衰减）</td><td>user_id, topic, error_streak, weakness_weight, status (<code>reinforcing</code>/<code>digested</code>)</td><td>追踪个人薄弱项调控提示细致度，独立压测通过后按 <code>0.35x</code> 指数衰减淡出（不入考核）</td></tr>
+    <tr><td><code>enterprise_norms</code> / <code>tasks</code> / <code>sessions</code> / <code>submissions</code> / <code>token_ledger</code></td><td>version, status, supersedes_code, access_role, diff_text, delivery_ready, cache_hit_tokens</td><td>版本化规范归并（动态构成静态工作记忆 Prefix Cache）与实训全链路账本审计</td></tr>
   </tbody>
 </table>
+<p class="muted"><strong>双区工作记忆（Dual-Zone Working Memory）：</strong>系统头部复用一字不变的生效规范静态区维持 Prefix Cache 高命中；仅当本地 AST 在 5 ms 内探测到实习生写出已弃用旧写法时，才把对应的 1 条弃用演进与个人薄弱状态动态分页至 Prompt 尾部槽位，做到“记忆会生长、词元不浪费”。</p>
 
 <!-- ==================== 3. 作品验证记录 ==================== -->
 <div class="page-break"></div>
@@ -716,9 +718,9 @@ def build() -> None:
   (3) <strong>真实三层降本增效</strong>：0 词元门禁在 1ms、¥0 成本下直接拦截 4 例违规样本，静态规范前缀跑出 <strong>39.8%（10,368 Tokens）真实缓存命中率</strong>，综合费用比 Arm 2 降低 <strong>29.6%</strong>、平均耗时提速 <strong>50.3%</strong>。
 </div>
 
-<h3>3.3 三层工程记忆与新旧冲突消解对照实验（n=20）</h3>
+<h3>3.3 多层工程记忆与旧方案弃用溯源对照实验（n=25 · 0 额外 API 开销）</h3>
 <p>
-  针对“AI Coding 易照抄废止规范、跨模块影响漏判、高密规范越权泄露”三类工程痛点，基于 20 道覆盖显式标废冲突、隐式新旧冲突（旧文未改状态）、跨时间回溯、跨模态多跳（代码↔业务域↔事故↔红线）、有序 SOP 与越权拦截的测试集（脚本 <code>backend/scripts/run_memory_benchmark.py</code>）开展三组对比实测：
+  针对“AI Coding 易照抄废止规范、无法回答旧代码为何弃用、跨模块影响漏判、高密规范越权泄露”四类工程痛点，基于 25 道覆盖显式标废冲突、隐式新旧冲突（旧文未改状态）、跨时间回溯、跨模态多跳、弃用原因与代码演进、有序 SOP 与越权拦截的测试集（脚本 <code>backend/scripts/run_memory_benchmark.py</code>，全程 0 次外部 LLM API 调用）开展三组对比实测：
 </p>
 
 <table>
@@ -729,6 +731,7 @@ def build() -> None:
       <th class="num">冲突处理<br/>正确率</th>
       <th class="num">历史演进<br/>回溯</th>
       <th class="num">跨模态<br/>多跳推理</th>
+      <th class="num">弃用原因<br/>代码演进</th>
       <th class="num">强制版本<br/>引用率</th>
       <th class="num">越权拦截率</th>
       <th class="num">平均耗时</th>
@@ -740,9 +743,9 @@ def build() -> None:
 </table>
 
 <div class="callout callout-info">
-  <strong>对强基线（Arm 2）的诚实对比：</strong>
-  (1) 当旧文档已被人工显式标注 <code>superseded</code> 且涉及越权访问时，简单元数据+权限过滤（Arm 2）已可达到 <strong>100.0% 越权拦截率</strong> 与 50.0% 显式冲突命中；但因过滤掉历史版本，其跨时间回溯准确率反从 100.0% 降至 50.0%，且对无人手动改状态的<strong>隐式新旧冲突</strong>（25.0%）、<strong>跨模态多跳</strong>（0.0%）与<strong>有序 SOP</strong> 仍无能为力；
-  (2) 本系统（Arm 3）通过<strong>写入时自动冲突归并 + 三层分层路由 + 强制 <code>[编号@版本号]</code> 引用</strong>，在 <strong>4.81 ms</strong> 内将 20 题总准确率提升至 <strong>90.0%</strong>、引用率与越权拦截率均达 <strong>100.0%</strong>（尚有 2 道复杂口语冲突表述存在召回排序误差，已作为后续语料优化项留痕）。
+  <strong>对强基线（Arm 2）与性价比的诚实结论：</strong>
+  (1) 当旧文档已被人工显式标注 <code>superseded</code> 且涉及越权访问时，简单元数据+权限过滤（Arm 2）已可达到 <strong>100.0% 越权拦截率</strong>；但因简单过滤直接丢弃旧版本且缺少事件到代码的演化链，面对<strong>“历史回溯”（50.0%）、“隐式冲突”（25.0%）、“跨模态多跳”（0.0%）与“旧代码为何被舍弃及换用何种新代码”（0.0%）</strong>均难以胜任；
+  (2) 本系统（Arm 3）利用代码域结构化特征（本地 AST + <code>difflib</code> + 写入冲突归并 + 3 跳 BFS + 指数衰减），在<strong>不消耗任何外部 LLM API 费用（¥0.00）、平均 5.37 ms 延迟</strong>下将 25 题总准确率提升至 <strong>88.0%</strong>（其中“弃用原因与代码演进”从 0.0% 提升至 <strong>80.0%</strong>、引用准确率与越权拦截率均达 <strong>100.0%</strong>，尚有 3 题复杂口语表述待后续语料扩展），既解决 RAG 停留在“查文档”的短板，又守住 OPC 一人公司词元性价比红线。
 </div>
 
 <h3>3.4 系统界面展示与实机验证导览</h3>
