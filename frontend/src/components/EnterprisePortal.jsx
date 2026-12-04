@@ -17,6 +17,61 @@ import { api } from "../api";
 import CertificateModal from "./CertificateModal";
 import { renderInlineCode } from "../utils/inlineCode";
 
+function cleanBadgeText(str) {
+  return String(str || "")
+    .replace(/^[^\u4e00-\u9fa5A-Za-z0-9]+/, "")
+    .trim();
+}
+
+function renderUnifiedDiff(diffText) {
+  const raw = String(diffText || "").trim();
+  if (!raw || raw.includes("尚未相对初始版本产生变更")) {
+    return (
+      <div className="rounded-xl border border-neutral-200 bg-neutral-50 p-6 text-center text-xs text-neutral-500">
+        当前提交代码与初始版本相比尚未产生实质差异（Unified Diff 为空）。
+      </div>
+    );
+  }
+  const lines = raw.split("\n");
+  let added = 0;
+  let removed = 0;
+  lines.forEach((ln) => {
+    if (ln.startsWith("+") && !ln.startsWith("+++")) added += 1;
+    if (ln.startsWith("-") && !ln.startsWith("---")) removed += 1;
+  });
+
+  return (
+    <div className="overflow-hidden rounded-xl border border-neutral-800 bg-neutral-950">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-neutral-800 bg-neutral-900 px-4 py-2 text-xs">
+        <span className="font-mono font-medium text-neutral-200">
+          candidate.py（Unified Diff 完整对比）
+        </span>
+        <div className="flex items-center gap-3 font-mono text-[11px] tabular-nums">
+          <span className="text-emerald-400">+{added} 新增</span>
+          <span className="text-red-400">-{removed} 删除</span>
+        </div>
+      </div>
+      <div className="max-h-[620px] overflow-auto p-4 font-mono text-xs leading-6">
+        {lines.map((ln, idx) => {
+          let cls = "text-neutral-200";
+          if (ln.startsWith("+++") || ln.startsWith("---") || ln.startsWith("@@")) {
+            cls = "text-neutral-400";
+          } else if (ln.startsWith("+")) {
+            cls = "bg-emerald-950/60 text-emerald-300 px-2 -mx-2 rounded-sm";
+          } else if (ln.startsWith("-")) {
+            cls = "bg-red-950/60 text-red-300 px-2 -mx-2 rounded-sm";
+          }
+          return (
+            <div key={idx} className={`whitespace-pre ${cls}`}>
+              {ln || " "}
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
 export default function EnterprisePortal({
   labs,
   isActive,
@@ -63,6 +118,7 @@ export default function EnterprisePortal({
   const [reports, setReports] = useState([]);
   const [selectedSessionId, setSelectedSessionId] = useState(null);
   const [reportDetail, setReportDetail] = useState(null);
+  const [reviewSection, setReviewSection] = useState("overview"); // overview | diff | qa | agents
   const [supervisorNote, setSupervisorNote] = useState("");
   const [certOpen, setCertOpen] = useState(false);
 
@@ -273,20 +329,20 @@ export default function EnterprisePortal({
   const weightSum = Object.values(weights).reduce((a, b) => a + Number(b || 0), 0);
 
   return (
-    <div className="mx-auto max-w-6xl space-y-5">
+    <div className="mx-auto max-w-7xl space-y-5 px-2">
       {/* Clean Single-Row Sub-Navigation */}
-      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 pb-3">
-        <div className="flex gap-2">
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-neutral-200 pb-3">
+        <div className="flex flex-wrap gap-2">
           <button
             type="button"
             onClick={() => setSubTab("publish")}
-            className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-2 text-xs font-semibold transition ${
+            className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-2 text-xs font-semibold transition-colors ${
               subTab === "publish"
-                ? "bg-slate-900 text-white"
-                : "border border-slate-200 bg-white text-slate-700 hover:bg-slate-50"
+                ? "bg-neutral-900 text-white"
+                : "border border-neutral-200 bg-white text-neutral-700 hover:bg-neutral-50"
             }`}
           >
-            <Sliders className="h-3.5 w-3.5" />
+            <Sliders className="h-3.5 w-3.5" strokeWidth={1.6} />
             发布任务
           </button>
           <button
@@ -295,30 +351,30 @@ export default function EnterprisePortal({
               setSubTab("review");
               loadReports();
             }}
-            className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-2 text-xs font-semibold transition ${
+            className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-2 text-xs font-semibold transition-colors ${
               subTab === "review"
-                ? "bg-slate-900 text-white"
-                : "border border-slate-200 bg-white text-slate-700 hover:bg-slate-50"
+                ? "bg-neutral-900 text-white"
+                : "border border-neutral-200 bg-white text-neutral-700 hover:bg-neutral-50"
             }`}
           >
-            <ClipboardCheck className="h-3.5 w-3.5" />
+            <ClipboardCheck className="h-3.5 w-3.5" strokeWidth={1.6} />
             验收审核（{reports.length}）
           </button>
           <button
             type="button"
             onClick={() => setSubTab("norms")}
-            className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-2 text-xs font-semibold transition ${
+            className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-2 text-xs font-semibold transition-colors ${
               subTab === "norms"
-                ? "bg-slate-900 text-white"
-                : "border border-slate-200 bg-white text-slate-700 hover:bg-slate-50"
+                ? "bg-neutral-900 text-white"
+                : "border border-neutral-200 bg-white text-neutral-700 hover:bg-neutral-50"
             }`}
           >
-            <BookOpen className="h-3.5 w-3.5" />
+            <BookOpen className="h-3.5 w-3.5" strokeWidth={1.6} />
             工程记忆演进流（{memoryOverview.decision_evolutions?.length || 4}）
           </button>
         </div>
 
-        <span className="text-xs text-slate-500">
+        <span className="text-xs text-neutral-500">
           发布任务后生成考核口令，实习生凭口令作答并提交主管终审
         </span>
       </div>
@@ -548,45 +604,45 @@ export default function EnterprisePortal({
         </div>
       )}
 
-      {/* ==================== TAB 2: SUPERVISOR REVIEW ==================== */}
+      {/* ==================== TAB 2: SUPERVISOR REVIEW (4-TAB FULL-WIDTH EVIDENCE) ==================== */}
       {subTab === "review" && (
-        <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
-          {/* Session List */}
-          <div className="rounded-xl border border-slate-200 bg-white p-4 lg:col-span-4">
-            <h3 className="mb-3 text-sm font-bold text-slate-900">实习生提交列表</h3>
+        <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
+          {/* Slim Session List */}
+          <div className="rounded-xl border border-neutral-200 bg-white p-4 lg:col-span-3">
+            <h3 className="mb-3 text-sm font-semibold text-neutral-900">实习生提交列表</h3>
             {reports.length === 0 ? (
-              <p className="rounded-lg bg-slate-50 p-4 text-xs text-slate-500">
+              <p className="rounded-lg bg-neutral-50 p-4 text-xs text-neutral-500">
                 暂无提交记录，请先在学生端完成任务提交。
               </p>
             ) : (
-              <div className="space-y-2">
+              <div className="max-h-[680px] space-y-2 overflow-y-auto pr-0.5">
                 {reports.map((rep) => {
                   const active = selectedSessionId === rep.session_id;
                   return (
                     <div
                       key={rep.session_id}
                       onClick={() => handleSelectReport(rep.session_id)}
-                      className={`cursor-pointer rounded-lg border p-3 text-xs transition ${
+                      className={`cursor-pointer rounded-lg border p-3 text-xs transition-colors ${
                         active
-                          ? "border-slate-900 bg-slate-50"
-                          : "border-slate-200 hover:border-slate-300"
+                          ? "border-neutral-900 bg-neutral-50"
+                          : "border-neutral-200 hover:border-neutral-300"
                       }`}
                     >
-                      <div className="flex items-center justify-between font-bold">
-                        <span className="text-slate-900">
+                      <div className="flex items-center justify-between gap-2 font-semibold">
+                        <span className="truncate text-neutral-900">
                           {rep.intern_name} · {rep.mode === "exam" ? "考核" : "训练"}
                         </span>
-                        <span className="font-mono text-sm text-slate-900">
+                        <span className="shrink-0 font-mono text-sm tabular-nums text-neutral-900">
                           {rep.latest_score ?? "--"} 分
                         </span>
                       </div>
-                      <div className="mt-1 truncate text-slate-600">{rep.task_title}</div>
+                      <div className="mt-1 truncate text-neutral-600">{rep.task_title}</div>
                       <div className="mt-2 flex flex-wrap items-center gap-1.5">
                         <span
                           className={`rounded-md px-2 py-0.5 text-[11px] font-medium ${
                             rep.delivery_ready
-                              ? "bg-emerald-100 text-emerald-800"
-                              : "bg-rose-100 text-rose-800"
+                              ? "bg-emerald-50 text-emerald-700"
+                              : "bg-red-50 text-red-700"
                           }`}
                         >
                           {rep.delivery_ready ? "可交付" : "未达标/阻断"}
@@ -606,220 +662,365 @@ export default function EnterprisePortal({
             )}
           </div>
 
-          {/* Detail Inspection */}
-          <div className="rounded-xl border border-slate-200 bg-white p-5 lg:col-span-8">
+          {/* Spacious 9-Col Evidence Workspace */}
+          <div className="min-w-0 rounded-xl border border-neutral-200 bg-white p-5 lg:col-span-9">
             {!reportDetail ? (
-              <div className="py-16 text-center text-xs text-slate-400">
+              <div className="py-20 text-center text-xs text-neutral-400">
                 请在左侧选择一名实习生的提交记录进行验收审核。
               </div>
             ) : (
-              <div className="space-y-4">
-                <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-3">
-                  <div>
-                    <h3 className="text-base font-bold text-slate-900">
-                      {reportDetail.intern_name} — {reportDetail.task_title}
-                    </h3>
-                    <div className="mt-1 flex flex-wrap items-center gap-2 text-xs text-slate-500">
+              <div className="space-y-5">
+                {/* Compact Header + Status Gate */}
+                <div className="flex flex-wrap items-start justify-between gap-3 border-b border-neutral-200 pb-4">
+                  <div className="min-w-0 space-y-1">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <h3 className="text-base font-semibold text-neutral-900">
+                        {reportDetail.intern_name} — {reportDetail.task_title}
+                      </h3>
+                      <span
+                        className={`inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-xs font-medium ${
+                          reportDetail.delivery_gate?.delivery_ready
+                            ? "bg-emerald-50 text-emerald-700 border border-emerald-200"
+                            : "bg-red-50 text-red-700 border border-red-200"
+                        }`}
+                      >
+                        {reportDetail.delivery_gate?.delivery_ready ? (
+                          <CheckCircle2 className="h-3.5 w-3.5" strokeWidth={1.6} />
+                        ) : (
+                          <ShieldAlert className="h-3.5 w-3.5" strokeWidth={1.6} />
+                        )}
+                        {reportDetail.delivery_gate?.status_label || "待完成终审"}
+                      </span>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2.5 text-xs text-neutral-500">
+                      <span className="font-mono font-semibold text-neutral-900">
+                        综合 {reportDetail.latest_score ?? "--"} 分（及格线 {reportDetail.pass_score}）
+                      </span>
+                      <span>·</span>
                       <span>提交 {reportDetail.rounds_count} 轮</span>
                       <span>·</span>
-                      <span>推理成本 ¥{(reportDetail.total_cost_cny || 0).toFixed(4)}</span>
+                      <span className="font-mono">成本 ¥{(reportDetail.total_cost_cny || 0).toFixed(4)}</span>
                       <span>·</span>
                       <span
                         className={
-                          reportDetail.paste_events_count > 0
-                            ? "font-bold text-amber-700"
-                            : ""
+                          reportDetail.paste_events_count > 0 ? "font-semibold text-amber-700" : ""
                         }
                       >
                         粘贴监测 {reportDetail.paste_events_count} 次
                       </span>
                     </div>
                   </div>
+
                   <button
                     type="button"
                     onClick={() => setCertOpen(true)}
-                    className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-semibold text-slate-800 hover:bg-slate-100"
+                    className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-neutral-200 bg-neutral-50 px-3 py-1.5 text-xs font-semibold text-neutral-800 transition-colors hover:bg-neutral-100"
                   >
-                    <Award className="h-4 w-4 text-slate-700" />
+                    <Award className="h-4 w-4 text-neutral-700" strokeWidth={1.6} />
                     能力凭证与雷达图
                   </button>
                 </div>
 
-                {/* Delivery Gate Banner */}
-                <div
-                  className={`flex items-center justify-between rounded-lg border p-3 text-xs ${
-                    reportDetail.delivery_gate?.delivery_ready
-                      ? "border-emerald-200 bg-emerald-50 text-emerald-900"
-                      : "border-rose-200 bg-rose-50 text-rose-900"
-                  }`}
-                >
-                  <div className="flex items-center gap-2 font-bold">
-                    {reportDetail.delivery_gate?.delivery_ready ? (
-                      <CheckCircle2 className="h-4 w-4 text-emerald-600" />
-                    ) : (
-                      <ShieldAlert className="h-4 w-4 text-rose-600" />
-                    )}
-                    <span>
-                      {reportDetail.delivery_gate?.status_label || "尚未完成提交验收"}
-                    </span>
-                  </div>
-                  <span className="font-mono text-base font-semibold tabular-nums">
-                    {reportDetail.latest_score ?? "--"} 分（及格线 {reportDetail.pass_score}）
-                  </span>
+                {/* 4-Tab Evidence Switch Bar */}
+                <div className="flex flex-wrap gap-1.5 border-b border-neutral-200 pb-3">
+                  {[
+                    ["overview", "评分与压测总览"],
+                    ["diff", "代码改动 Diff"],
+                    [
+                      "qa",
+                      `靶向追问原件（${(reportDetail.qa_evaluation?.qa_pairs || []).length}）`,
+                    ],
+                    [
+                      "agents",
+                      `多智能体取证与仲裁（${(reportDetail.agent_trace || []).length}）`,
+                    ],
+                  ].map(([secKey, secLabel]) => (
+                    <button
+                      key={secKey}
+                      type="button"
+                      onClick={() => setReviewSection(secKey)}
+                      className={`rounded-lg px-3.5 py-2 text-xs font-medium transition-colors ${
+                        reviewSection === secKey
+                          ? "bg-neutral-900 text-white"
+                          : "border border-neutral-200 bg-white text-neutral-700 hover:bg-neutral-50"
+                      }`}
+                    >
+                      {secLabel}
+                    </button>
+                  ))}
                 </div>
 
-                {/* Stage Score Bars + Sandbox */}
-                <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
-                  <div className="rounded-lg border border-slate-200 p-3">
-                    <div className="mb-2 text-xs font-bold text-slate-800">
-                      各阶段权重与得分
-                    </div>
-                    <div className="space-y-2 text-xs">
-                      {Object.entries(reportDetail.weights || {}).map(([stage, w]) => {
-                        const sc = reportDetail.stage_scores?.[stage] ?? 0;
-                        return (
-                          <div key={stage}>
-                            <div className="flex justify-between text-xs">
-                              <span className="text-slate-700">
-                                {stage}（{w}%）
-                              </span>
-                              <span className="font-mono font-bold text-slate-900">{sc} 分</span>
-                            </div>
-                            <div className="mt-1 h-1.5 overflow-hidden rounded-full bg-slate-100">
+                {/* VIEW 1: SCORES & SANDBOX OVERVIEW */}
+                {reviewSection === "overview" && (
+                  <div className="space-y-4">
+                    <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+                      <div className="rounded-xl border border-neutral-200 bg-white p-4">
+                        <div className="mb-3 text-xs font-semibold text-neutral-900">
+                          各阶段权重与得分明细
+                        </div>
+                        <div className="space-y-3 text-xs">
+                          {Object.entries(reportDetail.weights || {}).map(([stage, w]) => {
+                            const sc = reportDetail.stage_scores?.[stage] ?? 0;
+                            return (
+                              <div key={stage}>
+                                <div className="flex justify-between gap-2 text-xs">
+                                  <span className="text-neutral-700">
+                                    {stage}（{w}%）
+                                  </span>
+                                  <span className="font-mono font-semibold tabular-nums text-neutral-900">
+                                    {sc} 分
+                                  </span>
+                                </div>
+                                <div className="mt-1 h-1.5 overflow-hidden rounded-sm bg-neutral-200">
+                                  <div
+                                    className="h-full bg-neutral-900"
+                                    style={{ width: `${sc}%` }}
+                                  />
+                                </div>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      </div>
+
+                      <div className="rounded-xl border border-neutral-200 bg-white p-4 text-xs space-y-3">
+                        <div className="text-xs font-semibold text-neutral-900">
+                          隔离压测与红线门禁实据
+                        </div>
+                        <div className="rounded-lg border border-neutral-800 bg-neutral-950 p-3 font-mono text-xs leading-relaxed text-neutral-100 whitespace-pre-wrap break-words">
+                          {reportDetail.sandbox_output?.stdout || "暂无压测日志"}
+                        </div>
+                        {(reportDetail.redline_violations || []).length > 0 && (
+                          <div className="space-y-1.5">
+                            {reportDetail.redline_violations.map((v, i) => (
                               <div
-                                className="h-full bg-slate-800"
-                                style={{ width: `${sc}%` }}
-                              />
-                            </div>
-                          </div>
-                        );
-                      })}
-                    </div>
-                  </div>
-
-                  <div className="rounded-lg border border-slate-200 p-3 text-xs">
-                    <div className="mb-2 text-xs font-bold text-slate-800">
-                      隔离压测与红线门禁实据
-                    </div>
-                    <div className="rounded-lg bg-slate-900 p-2.5 font-mono text-xs text-slate-100">
-                      {reportDetail.sandbox_output?.stdout || "暂无压测日志"}
-                    </div>
-                    {(reportDetail.redline_violations || []).length > 0 && (
-                      <div className="mt-2 space-y-1">
-                        {reportDetail.redline_violations.map((v, i) => (
-                          <div
-                            key={i}
-                            className="rounded bg-rose-50 px-2 py-1 text-xs font-semibold text-rose-800"
-                          >
-                            红线阻断 [{v.code}]：{v.title}
-                          </div>
-                        ))}
-                      </div>
-                    )}
-                  </div>
-                </div>
-
-                {/* Code Diff + Anti-copypaste Q&A Transcript */}
-                <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
-                  <div className="rounded-lg border border-slate-200 p-3">
-                    <div className="mb-1.5 flex items-center gap-1.5 text-xs font-bold text-slate-800">
-                      <FileCode className="h-3.5 w-3.5 text-slate-700" />
-                      <span>代码改动 Unified Diff</span>
-                      <span className="ml-auto text-[11px] font-normal text-slate-400">
-                        支持横向滚动
-                      </span>
-                    </div>
-                    <pre className="max-h-48 overflow-auto whitespace-pre rounded-lg bg-slate-950 p-2.5 font-mono text-xs text-emerald-300">
-                      {reportDetail.code_diff}
-                    </pre>
-                  </div>
-
-                  <div className="rounded-lg border border-slate-200 p-3 text-xs">
-                    <div className="mb-1.5 flex items-center gap-1.5 font-bold text-slate-800">
-                      <FileCheck2 className="h-3.5 w-3.5 text-slate-700" />
-                      靶向追问原件（{reportDetail.qa_evaluation?.verdict || "待完成"}）
-                    </div>
-                    {(reportDetail.qa_evaluation?.qa_pairs || []).length === 0 ? (
-                      <p className="text-slate-400">实习生尚未提交靶向追问回答。</p>
-                    ) : (
-                      <div className="max-h-48 space-y-2 overflow-y-auto pr-1">
-                        {reportDetail.qa_evaluation.qa_pairs.map((pair, idx) => (
-                          <div key={idx} className="rounded-lg bg-slate-50 p-2">
-                            <div className="font-semibold text-slate-800">
-                              [{pair.line_ref}] {renderInlineCode(pair.question)}
-                            </div>
-                            <div className="mt-1 text-slate-600">
-                              答：{pair.answer || "(未作答)"}（用时 {pair.elapsed_sec}s）
-                            </div>
-                          </div>
-                        ))}
-                      </div>
-                    )}
-                  </div>
-                </div>
-
-                {/* Multi-Agent Arbitration Trace Strip */}
-                {(reportDetail.agent_trace || []).length > 0 && (
-                  <div className="rounded-lg border border-slate-200 bg-slate-50 p-3 text-xs">
-                    <div className="mb-2 space-y-1">
-                      <div className="font-bold text-slate-900">
-                        多智能体并行工具取证与仲裁轨迹
-                      </div>
-                      {reportDetail.arbitration_summary && (
-                        <p className="font-normal leading-relaxed text-slate-700">
-                          {renderInlineCode(reportDetail.arbitration_summary)}
-                        </p>
-                      )}
-                    </div>
-                    <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-4">
-                      {reportDetail.agent_trace.map((ag, idx) => (
-                        <div
-                          key={idx}
-                          className="rounded-lg border border-slate-200 bg-white p-2"
-                        >
-                          <div className="font-bold text-slate-900">{ag.role_badge}</div>
-                          <div className="mt-1 flex flex-wrap gap-1">
-                            {(ag.tools_called || []).map((tc, tIdx) => (
-                              <span
-                                key={tIdx}
-                                className="rounded bg-slate-100 px-1.5 py-0.5 font-mono text-[11px] text-slate-700"
+                                key={i}
+                                className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs font-medium text-red-800"
                               >
-                                {tc.tool}
-                              </span>
+                                红线阻断 [{v.code}]：{v.title}
+                              </div>
                             ))}
                           </div>
-                          <div className="mt-1 line-clamp-2 text-slate-600">{ag.conclusion}</div>
-                        </div>
-                      ))}
+                        )}
+                      </div>
                     </div>
+
+                    {((reportDetail.project_defects || []).length > 0 ||
+                      (reportDetail.personal_gaps || []).length > 0) && (
+                      <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+                        <div className="rounded-xl border border-neutral-200 bg-neutral-50 p-4 space-y-2">
+                          <div className="text-xs font-semibold text-neutral-900">
+                            代码行级缺陷诊断（{reportDetail.project_defects?.length || 0}）
+                          </div>
+                          {(reportDetail.project_defects || []).length === 0 ? (
+                            <p className="text-xs text-neutral-500">无显著阻断性缺陷。</p>
+                          ) : (
+                            <div className="space-y-2 text-xs">
+                              {reportDetail.project_defects.map((d, idx) => (
+                                <div
+                                  key={idx}
+                                  className="rounded-lg border border-neutral-200 bg-white p-2.5 space-y-1"
+                                >
+                                  <div className="flex flex-wrap items-center gap-1.5 font-medium text-neutral-900">
+                                    <span className="rounded border border-neutral-200 bg-neutral-50 px-1.5 py-0.5 font-mono text-[11px]">
+                                      L{String(d.line || 1).padStart(3, "0")}
+                                    </span>
+                                    <span className="font-mono text-red-700">[{d.rule_code}]</span>
+                                    <span>{d.title}</span>
+                                  </div>
+                                  <p className="leading-relaxed text-neutral-600 break-words">
+                                    {renderInlineCode(d.plain_explanation)}
+                                  </p>
+                                </div>
+                              ))}
+                            </div>
+                          )}
+                        </div>
+
+                        <div className="rounded-xl border border-neutral-200 bg-neutral-50 p-4 space-y-2">
+                          <div className="text-xs font-semibold text-neutral-900">
+                            个人工程思维与流程短板
+                          </div>
+                          {(reportDetail.personal_gaps || []).length === 0 ? (
+                            <p className="text-xs text-neutral-500">整体工程排查思路清晰。</p>
+                          ) : (
+                            <ul className="space-y-2 text-xs">
+                              {reportDetail.personal_gaps.map((g, idx) => (
+                                <li
+                                  key={idx}
+                                  className="rounded-lg border border-neutral-200 bg-white px-3 py-2 leading-relaxed text-neutral-700 break-words"
+                                >
+                                  {renderInlineCode(g)}
+                                </li>
+                              ))}
+                            </ul>
+                          )}
+                        </div>
+                      </div>
+                    )}
                   </div>
                 )}
 
-                {/* Supervisor Final Sign-off */}
-                <div className="rounded-lg border border-slate-200 bg-slate-50 p-3">
-                  <div className="mb-2 text-xs font-bold text-slate-800">主管终审意见</div>
+                {/* VIEW 2: FULL-WIDTH CODE DIFF */}
+                {reviewSection === "diff" && (
+                  <div className="space-y-2">
+                    <div className="flex items-center justify-between text-xs text-neutral-600">
+                      <span className="flex items-center gap-1.5 font-semibold text-neutral-900">
+                        <FileCode className="h-4 w-4 text-neutral-600" strokeWidth={1.6} />
+                        实习生提交代码完整变更对照（相对初始基线）
+                      </span>
+                      <span className="text-[11px] text-neutral-500">支持全幅查看与横向滚动</span>
+                    </div>
+                    {renderUnifiedDiff(reportDetail.code_diff)}
+                  </div>
+                )}
+
+                {/* VIEW 3: FULL-WIDTH ANTI-COPYPASTE Q&A TRANSCRIPT (NO CLIPPING) */}
+                {reviewSection === "qa" && (
+                  <div className="space-y-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-neutral-200 bg-neutral-50 px-4 py-3 text-xs">
+                      <span className="flex items-center gap-1.5 font-semibold text-neutral-900">
+                        <FileCheck2 className="h-4 w-4 text-neutral-600" strokeWidth={1.6} />
+                        防 AI 代写靶向追问原件 · 判定：{reportDetail.qa_evaluation?.verdict || "待完成"}
+                      </span>
+                      <span className="font-mono font-semibold tabular-nums text-neutral-900">
+                        理解度得分：{reportDetail.qa_evaluation?.understanding_score ?? "--"} 分
+                      </span>
+                    </div>
+
+                    {(reportDetail.qa_evaluation?.qa_pairs || []).length === 0 ? (
+                      <div className="rounded-xl border border-dashed border-neutral-300 bg-white p-8 text-center text-xs text-neutral-500">
+                        实习生尚未提交靶向追问作答记录。
+                      </div>
+                    ) : (
+                      <div className="space-y-3">
+                        {reportDetail.qa_evaluation.qa_pairs.map((pair, idx) => (
+                          <div
+                            key={idx}
+                            className="rounded-xl border border-neutral-200 bg-white p-4 space-y-2.5"
+                          >
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <span className="rounded border border-neutral-200 bg-neutral-50 px-2 py-0.5 font-mono text-xs font-semibold text-neutral-900">
+                                第 {idx + 1} 题 · 行号 {pair.line_ref}
+                              </span>
+                              <span className="font-mono text-xs tabular-nums text-neutral-500">
+                                限时作答耗时 {pair.elapsed_sec}s
+                              </span>
+                            </div>
+                            <div className="text-sm font-medium leading-relaxed text-neutral-900 whitespace-pre-wrap break-words">
+                              {renderInlineCode(pair.question)}
+                            </div>
+                            <div className="rounded-lg border border-neutral-200 bg-neutral-50 p-3.5 text-xs leading-relaxed text-neutral-800 whitespace-pre-wrap break-words">
+                              <span className="mr-1.5 font-semibold text-neutral-900">实习生原答：</span>
+                              {pair.answer || "（未作答）"}
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {/* VIEW 4: FULL-WIDTH REWRITTEN MULTI-AGENT EVIDENCE & ARBITRATION */}
+                {reviewSection === "agents" && (
+                  <div className="space-y-3">
+                    {reportDetail.arbitration_summary && (
+                      <div className="rounded-xl border border-neutral-300 bg-neutral-50 p-4 space-y-1.5">
+                        <div className="text-xs font-semibold text-neutral-900">
+                          总审交叉质证总结论（Arbiter）
+                        </div>
+                        <p className="text-xs leading-relaxed text-neutral-800 whitespace-pre-wrap break-words">
+                          {renderInlineCode(reportDetail.arbitration_summary)}
+                        </p>
+                      </div>
+                    )}
+
+                    {(reportDetail.agent_trace || []).length === 0 ? (
+                      <div className="rounded-xl border border-dashed border-neutral-300 bg-white p-8 text-center text-xs text-neutral-500">
+                        暂无多智能体工具取证记录。
+                      </div>
+                    ) : (
+                      <div className="space-y-3">
+                        {reportDetail.agent_trace.map((ag, idx) => (
+                          <div
+                            key={idx}
+                            className="min-w-0 overflow-hidden rounded-xl border border-neutral-200 bg-white p-4 space-y-2.5"
+                          >
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <div className="flex flex-wrap items-center gap-2 min-w-0">
+                                <span className="rounded-md bg-neutral-900 px-2 py-0.5 text-xs font-medium text-white">
+                                  {cleanBadgeText(ag.role_badge)}
+                                </span>
+                                <span className="text-sm font-semibold text-neutral-900">
+                                  {ag.agent_name}
+                                </span>
+                                {ag.model && (
+                                  <span className="rounded border border-neutral-200 bg-neutral-50 px-2 py-0.5 font-mono text-[11px] text-neutral-600">
+                                    {ag.model}
+                                  </span>
+                                )}
+                              </div>
+                              <span className="font-mono text-xs tabular-nums text-neutral-500">
+                                耗时 {ag.latency_ms ?? 0} ms
+                              </span>
+                            </div>
+
+                            {(ag.tools_called || []).length > 0 && (
+                              <div className="flex min-w-0 flex-wrap items-center gap-2">
+                                {ag.tools_called.map((tc, tIdx) => (
+                                  <div
+                                    key={tIdx}
+                                    className="max-w-full rounded-md border border-neutral-200 bg-neutral-50 px-2.5 py-1 text-[11px] leading-relaxed"
+                                  >
+                                    <span className="text-neutral-500">调用工具 </span>
+                                    <code className="break-all font-mono font-semibold text-neutral-900">
+                                      {tc.tool}
+                                    </code>
+                                    {tc.summary && (
+                                      <span className="ml-1.5 break-words text-neutral-600">
+                                        · {tc.summary}
+                                      </span>
+                                    )}
+                                  </div>
+                                ))}
+                              </div>
+                            )}
+
+                            <div className="rounded-lg border border-neutral-200 bg-neutral-50 p-3 text-xs leading-relaxed text-neutral-800 whitespace-pre-wrap break-words">
+                              {renderInlineCode(ag.conclusion || "已完成该域规范核验与证据采集。")}
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {/* Supervisor Final Sign-off Footer */}
+                <div className="rounded-xl border border-neutral-200 bg-neutral-50 p-4">
+                  <div className="mb-2 text-xs font-semibold text-neutral-900">主管终审签批意见</div>
                   <div className="flex flex-wrap gap-2">
                     <input
                       type="text"
                       value={supervisorNote}
                       onChange={(e) => setSupervisorNote(e.target.value)}
                       placeholder="填写终审评语（例如：并发事务锁理解清晰，准予接入正式项目交付）..."
-                      className="flex-1 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs"
+                      className="min-w-[220px] flex-1 rounded-lg border border-neutral-300 bg-white px-3 py-2 text-xs text-neutral-900"
                     />
                     <button
                       type="button"
                       onClick={() => handleDecision("approved")}
-                      className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-3.5 py-2 text-xs font-bold text-white hover:bg-emerald-700"
+                      className="inline-flex items-center gap-1 rounded-lg bg-emerald-700 px-3.5 py-2 text-xs font-semibold text-white transition-colors hover:bg-emerald-800"
                     >
-                      <ThumbsUp className="h-3.5 w-3.5" />
+                      <ThumbsUp className="h-3.5 w-3.5" strokeWidth={1.6} />
                       验收通过
                     </button>
                     <button
                       type="button"
                       onClick={() => handleDecision("rejected")}
-                      className="inline-flex items-center gap-1 rounded-lg bg-rose-600 px-3.5 py-2 text-xs font-bold text-white hover:bg-rose-700"
+                      className="inline-flex items-center gap-1 rounded-lg border border-red-300 bg-white px-3.5 py-2 text-xs font-semibold text-red-700 transition-colors hover:bg-red-50"
                     >
-                      <ThumbsDown className="h-3.5 w-3.5" />
+                      <ThumbsDown className="h-3.5 w-3.5" strokeWidth={1.6} />
                       退回补强
                     </button>
                     {reportDetail.supervisor_decision === "approved" && (
@@ -827,7 +1028,7 @@ export default function EnterprisePortal({
                         type="button"
                         onClick={handleConsolidateSop}
                         disabled={consolidatingSop}
-                        className="inline-flex items-center gap-1 rounded-lg border border-neutral-300 bg-white px-3.5 py-2 text-xs font-semibold text-neutral-800 hover:bg-neutral-100 disabled:opacity-60"
+                        className="inline-flex items-center gap-1 rounded-lg border border-neutral-300 bg-white px-3.5 py-2 text-xs font-semibold text-neutral-800 transition-colors hover:bg-neutral-100 disabled:opacity-60"
                       >
                         {consolidatingSop ? "沉淀中..." : "沉淀为团队 SOP"}
                       </button>

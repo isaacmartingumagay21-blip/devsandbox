@@ -170,7 +170,7 @@ def _run_security_specialist(
         data = res["data"]
         return {
             "agent_name": "安全合规专员 Agent",
-            "role_badge": "🔒 安全审计",
+            "role_badge": "安全合规专员",
             "parallel_group": "parallel_specialist",
             "model": "deepseek-chat (Tools)",
             "tools_called": res["tools_called"],
@@ -196,7 +196,7 @@ def _run_security_specialist(
     ]
     return {
         "agent_name": "安全合规专员 Agent",
-        "role_badge": "🔒 安全审计",
+        "role_badge": "安全合规专员",
         "parallel_group": "parallel_specialist",
         "model": "local-tools (离线降级)",
         "tools_called": [
@@ -312,7 +312,7 @@ def _run_concurrency_specialist(
         data = res["data"]
         return {
             "agent_name": "并发与性能专员 Agent",
-            "role_badge": "⚡ 并发压测",
+            "role_badge": "并发性能专员",
             "parallel_group": "parallel_specialist",
             "model": "deepseek-chat (Tools)",
             "tools_called": res["tools_called"],
@@ -341,7 +341,7 @@ def _run_concurrency_specialist(
         )
     return {
         "agent_name": "并发与性能专员 Agent",
-        "role_badge": "⚡ 并发压测",
+        "role_badge": "并发性能专员",
         "parallel_group": "parallel_specialist",
         "model": "local-tools (离线降级)",
         "tools_called": [
@@ -434,7 +434,7 @@ def _run_contract_specialist(
         data = res["data"]
         return {
             "agent_name": "业务契约与流程专员 Agent",
-            "role_badge": "📋 契约流程",
+            "role_badge": "契约流程专员",
             "parallel_group": "parallel_specialist",
             "model": "deepseek-chat (Tools)",
             "tools_called": res["tools_called"],
@@ -458,7 +458,7 @@ def _run_contract_specialist(
     )
     return {
         "agent_name": "业务契约与流程专员 Agent",
-        "role_badge": "📋 契约流程",
+        "role_badge": "契约流程专员",
         "parallel_group": "parallel_specialist",
         "model": "local-tools (离线降级)",
         "tools_called": [
@@ -553,7 +553,7 @@ def run_multi_agent_review(
     # 2. Agent 4: Arbiter Reflection (deepseek-reasoner cross-examination + deepseek-chat JSON synthesis)
     t_arb = time.perf_counter()
     arbiter_prompt = (
-        f"你是【⚖️ 总审仲裁 Agent（Arbiter）】。当前任务：{lab['title']}（{lab['state_label']}）。\n"
+        f"你是【总审仲裁 Agent（Arbiter）】。当前任务：{lab['title']}（{lab['state_label']}）。\n"
         f"企业红线：{', '.join(redlines)}\n"
         f"确定性隔离压测实测：passed={sandbox_passed}, detected_rules={sandbox_rules}, stdout={sandbox_result.get('stdout', '')}\n\n"
         "三位并行专员各自调用工具取证后的独立报告如下：\n"
@@ -645,7 +645,7 @@ def run_multi_agent_review(
         agent_trace.append(
             {
                 "agent_name": "总审仲裁 Agent (Arbiter)",
-                "role_badge": "⚖️ 冲突仲裁",
+                "role_badge": "总审冲突仲裁",
                 "parallel_group": "arbiter_reflection",
                 "model": "deepseek-reasoner + chat" if arbiter_reasoner.get("ok") else "deepseek-chat",
                 "tools_called": [
@@ -700,7 +700,7 @@ def run_multi_agent_review(
     fallback["agent_trace"].append(
         {
             "agent_name": "总审仲裁 Agent (Arbiter)",
-            "role_badge": "⚖️ 冲突仲裁",
+            "role_badge": "总审冲突仲裁",
             "parallel_group": "arbiter_reflection",
             "model": "deterministic-arbiter (离线降级)",
             "tools_called": [{"tool": "cross_examine_specialists", "args": {"count": 3}, "summary": f"压测={sandbox_passed}"}],
