@@ -203,6 +203,11 @@ def _create_schema_and_seed(conn: sqlite3.Connection) -> None:
                     now,
                 ),
             )
+    else:
+        for task_id, lab_id, _baseline_id, mode, _invite in DEFAULT_TASK_CONFIGS:
+            lab = GOLDEN_LABS[lab_id]
+            expected_title = f"{lab['title']}（{'训练模式' if mode == 'training' else '正式考核'}）"
+            conn.execute("UPDATE tasks SET title = ? WHERE id = ?", (expected_title, task_id))
 
 
 def get_connection() -> sqlite3.Connection:

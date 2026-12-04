@@ -4,17 +4,17 @@ from typing import Dict, List
 
 PROJECT_STATE_PIPELINES: Dict[str, Dict] = {
     "completed": {
-        "state_label": "已完成态 · 线上救火",
+        "state_label": "存量系统 · 故障排查",
         "stages": ["日志排障与根因定位", "最小侵入修复", "并发回归压测", "靶向追问与故障复盘"],
         "default_weights": [20, 30, 30, 20],
     },
     "half_completed": {
-        "state_label": "半完成态 · 接手二开",
+        "state_label": "迭代演进 · 增量开发",
         "stages": ["遗留代码解读与接口对齐", "增量编码与合规加固", "安全与边界压测", "靶向追问与PR交付"],
         "default_weights": [20, 35, 25, 20],
     },
     "unstarted": {
-        "state_label": "未完成态 · 0→1 新建",
+        "state_label": "全新研发 · 从零构建",
         "stages": ["模糊需求澄清", "架构与接口设计", "核心编码实现", "限流与边界压测", "靶向追问与规范交付"],
         "default_weights": [15, 15, 30, 20, 20],
     },
@@ -23,9 +23,9 @@ PROJECT_STATE_PIPELINES: Dict[str, Dict] = {
 GOLDEN_LABS: Dict[str, Dict] = {
     "lab_concurrency_hotfix": {
         "id": "lab_concurrency_hotfix",
-        "title": "高并发优惠券秒杀超卖故障排障",
+        "title": "高并发优惠券秒杀超卖缺陷修复",
         "project_state": "completed",
-        "state_label": "已完成态 · 线上救火",
+        "state_label": "存量系统 · 故障排查",
         "pipeline_stages": PROJECT_STATE_PIPELINES["completed"]["stages"],
         "default_weights": PROJECT_STATE_PIPELINES["completed"]["default_weights"],
         "required_symbols": ["claim_coupon"],
@@ -113,14 +113,14 @@ def claim_coupon(db_path: str, user_id: str, coupon_id: int) -> bool:
     },
     "lab_sqli_redaction": {
         "id": "lab_sqli_redaction",
-        "title": "遗留用户订单查询模块补齐与合规加固",
+        "title": "遗留订单查询服务重构与安全加固",
         "project_state": "half_completed",
-        "state_label": "半完成态 · 接手二开",
+        "state_label": "迭代演进 · 增量开发",
         "pipeline_stages": PROJECT_STATE_PIPELINES["half_completed"]["stages"],
         "default_weights": PROJECT_STATE_PIPELINES["half_completed"]["default_weights"],
         "required_symbols": ["query_user_orders"],
         "brief": (
-            "【接手离职同事半成品】客户需要上线用户订单查询接口 `query_user_orders(db_path, username, status_filter=None, logger_fn=print)`。"
+            "【存量模块迭代】客户需要上线用户订单查询接口 `query_user_orders(db_path, username, status_filter=None, logger_fn=print)`。"
             "当前遗留代码存在三处严重问题：① 仅写了未参数化的拼接 SQL（高危 CWE-89 注入漏洞）；② 未实现可选的 `status_filter` 订单状态筛选功能；"
             "③ 通过 `logger_fn` 打印了完整 11 位用户手机号（高危 CWE-532 敏感信息泄露）。请完成功能补齐与安全合规加固。"
         ),
@@ -147,12 +147,12 @@ def query_user_orders(
     status_filter: Optional[str] = None,
     logger_fn: Callable[[str], None] = print,
 ) -> List[Dict]:
-    """查询指定用户的订单列表（半成品遗留代码：存在注入、缺筛选、明文日志）。"""
+    """查询指定用户的订单列表（存量遗留代码：存在注入、缺筛选、明文日志）。"""
     conn = sqlite3.connect(db_path, timeout=10.0)
     conn.row_factory = sqlite3.Row
     try:
         cur = conn.cursor()
-        # TODO: 离职同事留下的拼接写法，存在 SQL 注入风险，且尚未支持 status_filter
+        # TODO: 遗留代码中的字符串拼接写法，存在 SQL 注入风险，且尚未支持 status_filter
         sql = f"SELECT id, username, phone, status, amount FROM orders WHERE username = '{username}'"
         cur.execute(sql)
         rows = [dict(r) for r in cur.fetchall()]
@@ -212,9 +212,9 @@ def query_user_orders(
     },
     "lab_ratelimit_api": {
         "id": "lab_ratelimit_api",
-        "title": "带限流与防幻觉规则的企业退款策略服务",
+        "title": "企业级退款策略与接口限流服务研发",
         "project_state": "unstarted",
-        "state_label": "未完成态 · 0→1 新建",
+        "state_label": "全新研发 · 从零构建",
         "pipeline_stages": PROJECT_STATE_PIPELINES["unstarted"]["stages"],
         "default_weights": PROJECT_STATE_PIPELINES["unstarted"]["default_weights"],
         "required_symbols": ["RefundPolicyService"],
@@ -224,7 +224,7 @@ def query_user_orders(
             "`check_rate_limit(client_id, now_ts)` 与 `handle_refund_query(client_id, order_days, is_opened, now_ts)`。"
         ),
         "incident_logs": (
-            "[项目初始化] 当前处于 0→1 新建阶段，暂无线上运行日志。\n"
+            "[项目初始化] 当前处于全新研发阶段，暂无线上运行日志。\n"
             "[提示] 请务必先在中间对话栏向【产品经理 Agent】确认以下关键参数：\n"
             "  1. 单个 client_id 的限流阈值与时间窗口是多少？触发限流返回什么状态码？\n"
             "  2. 退款允许的最大下单天数、拆封限制是什么？遇到负数/非布尔异常参数如何响应？"
@@ -244,7 +244,7 @@ from typing import Dict
 
 
 class RefundPolicyService:
-    """0→1 新建服务：请先向产品经理澄清具体限流参数与退款边界，再补全实现。"""
+    """全新研发服务：请先向产品经理澄清具体限流参数与退款边界，再补全实现。"""
 
     def __init__(self, max_requests: int = 5, window_sec: float = 1.0) -> None:
         self.max_requests = max_requests
