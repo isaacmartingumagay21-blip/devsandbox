@@ -395,3 +395,22 @@ def test_multi_agent_parallel_tool_calling_and_arbiter():
     for ag in trace1:
         assert len(ag["tools_called"]) >= 1
     assert any("CWE-362" in str(c) or "ENG-01" in str(c) for c in rev1.get("hit_norm_codes", [])) or len(rev1["stage_scores"]) == 4
+
+
+def test_clean_personal_gaps_filters_agent_meta_critiques():
+    from app.engine.specialist_agents import _clean_personal_gaps
+
+    leaked = [
+        "并发与性能专员：将常规工程规范 ENG-02 误提升为并发红线",
+        "总审仲裁驳回安全专员的误报",
+        "并发事务锁意识不足，未识别先查后扣竞态窗口",
+    ]
+    cleaned = _clean_personal_gaps(leaked, ["备选学生短板"])
+    assert cleaned == ["并发事务锁意识不足，未识别先查后扣竞态窗口"]
+
+    # When all primary items are agent meta-critiques, fall back cleanly to student gaps
+    cleaned_fallback = _clean_personal_gaps(
+        ["安全合规专员 Agent 过度挑剔"],
+        ["专员 Agent 内部备注", "修改代码前尚未向产品经理澄清限流边界"],
+    )
+    assert cleaned_fallback == ["修改代码前尚未向产品经理澄清限流边界"]

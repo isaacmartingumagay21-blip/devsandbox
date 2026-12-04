@@ -16,6 +16,7 @@ import {
 } from "lucide-react";
 import { api } from "../api";
 import CertificateModal from "./CertificateModal";
+import { renderInlineCode } from "../utils/inlineCode";
 
 export default function EnterprisePortal({
   labs,
@@ -801,7 +802,10 @@ export default function EnterprisePortal({
                   <div className="rounded-xl border border-slate-200 p-3">
                     <div className="mb-1.5 flex items-center gap-1.5 text-xs font-bold text-slate-800">
                       <FileCode className="h-3.5 w-3.5 text-indigo-600" />
-                      提交代码 Unified Diff 抽查
+                      <span>提交代码 Unified Diff 抽查</span>
+                      <span className="ml-auto text-[11px] font-normal text-slate-400">
+                        支持横向滚动
+                      </span>
                     </div>
                     <pre className="max-h-48 overflow-auto rounded-lg bg-slate-950 p-2.5 font-mono text-xs text-emerald-300">
                       {reportDetail.code_diff}
@@ -820,7 +824,7 @@ export default function EnterprisePortal({
                         {reportDetail.qa_evaluation.qa_pairs.map((pair, idx) => (
                           <div key={idx} className="rounded-lg bg-slate-50 p-2">
                             <div className="font-semibold text-slate-800">
-                              [{pair.line_ref}] {pair.question}
+                              [{pair.line_ref}] {renderInlineCode(pair.question)}
                             </div>
                             <div className="mt-1 text-slate-600">
                               答：{pair.answer || "(未作答)"}（用时 {pair.elapsed_sec}s）
@@ -835,12 +839,14 @@ export default function EnterprisePortal({
                 {/* Multi-Agent Arbitration Trace Strip */}
                 {(reportDetail.agent_trace || []).length > 0 && (
                   <div className="rounded-xl border border-indigo-200 bg-indigo-50/40 p-3 text-xs">
-                    <div className="mb-1.5 flex items-center justify-between font-bold text-indigo-950">
-                      <span>多智能体并行工具取证与仲裁轨迹</span>
+                    <div className="mb-2 space-y-1">
+                      <div className="font-bold text-indigo-950">
+                        多智能体并行工具取证与仲裁轨迹
+                      </div>
                       {reportDetail.arbitration_summary && (
-                        <span className="font-normal text-indigo-700">
-                          {reportDetail.arbitration_summary}
-                        </span>
+                        <p className="font-normal leading-relaxed text-indigo-800">
+                          {renderInlineCode(reportDetail.arbitration_summary)}
+                        </p>
                       )}
                     </div>
                     <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-4">

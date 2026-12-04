@@ -135,7 +135,7 @@ export default function App() {
   return (
     <div className="min-h-screen bg-slate-50 text-slate-900">
       {/* Top Bar */}
-      <header className="sticky top-0 z-30 border-b border-slate-200 bg-white/95 backdrop-blur">
+      <header className="z-30 border-b border-slate-200 bg-white/95 backdrop-blur md:sticky md:top-0">
         <div className="mx-auto flex max-w-[1600px] flex-wrap items-center justify-between gap-3 px-4 py-3">
           <div className="flex items-center gap-3">
             <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-indigo-600 text-white shadow-sm">
@@ -146,7 +146,7 @@ export default function App() {
                 <h1 className="text-lg font-extrabold tracking-tight text-slate-900">
                   职境工坊 DevSandbox
                 </h1>
-                <span className="rounded-full bg-indigo-50 px-2.5 py-0.5 text-xs font-bold text-indigo-700">
+                <span className="hidden rounded-full bg-indigo-50 px-2.5 py-0.5 text-xs font-bold text-indigo-700 sm:inline-block">
                   OPC 企业实训与交付验收
                 </span>
               </div>

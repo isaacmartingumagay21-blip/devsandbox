@@ -22,6 +22,7 @@ import {
 } from "lucide-react";
 import { api } from "../api";
 import CertificateModal from "./CertificateModal";
+import { renderInlineCode } from "../utils/inlineCode";
 
 const SESSION_STORAGE_KEY = "devsandbox_active_session_id";
 
@@ -64,6 +65,8 @@ export default function InternWorkbench({
   const [loadingChat, setLoadingChat] = useState(false);
   const [loadingHint, setLoadingHint] = useState(false);
   const [loadingQA, setLoadingQA] = useState(false);
+  const [elapsedSubmitSec, setElapsedSubmitSec] = useState(0);
+  const [elapsedQASec, setElapsedQASec] = useState(0);
   const [pasteCount, setPasteCount] = useState(0);
 
   // Anti-copypaste Q&A state
@@ -172,6 +175,27 @@ export default function InternWorkbench({
     }, 1000);
     return () => clearInterval(timer);
   }, [qaStarted, qaSecondsLeft, qaActiveIdx, qaQuestions]);
+
+  // Honest elapsed-time timers for long multi-agent calls
+  useEffect(() => {
+    if (!loadingSubmit) {
+      setElapsedSubmitSec(0);
+      return;
+    }
+    setElapsedSubmitSec(0);
+    const t = setInterval(() => setElapsedSubmitSec((s) => s + 1), 1000);
+    return () => clearInterval(t);
+  }, [loadingSubmit]);
+
+  useEffect(() => {
+    if (!loadingQA) {
+      setElapsedQASec(0);
+      return;
+    }
+    setElapsedQASec(0);
+    const t = setInterval(() => setElapsedQASec((s) => s + 1), 1000);
+    return () => clearInterval(t);
+  }, [loadingQA]);
 
   const handleStartSession = async (taskId = selectedTaskId, name = internName) => {
     if (!taskId) return;
@@ -448,7 +472,7 @@ export default function InternWorkbench({
                 </div>
               </div>
               <div className="rounded-lg bg-slate-50 p-3">
-                <div className="text-slate-500">0词元门禁省下</div>
+                <div className="text-slate-500">0 词元门禁省下</div>
                 <div className="text-xl font-bold text-emerald-700">
                   {snap.telemetry?.saved_gate_tokens || 0} Tok
                 </div>
@@ -686,7 +710,9 @@ export default function InternWorkbench({
                   及格线 {session.pass_score} 分 · 红线 {session.redlines?.join("/") || "无"}
                 </span>
               </div>
-              <p className="mt-2 text-xs leading-relaxed text-slate-700">{session.brief}</p>
+              <p className="mt-2 text-xs leading-relaxed text-slate-700">
+                {renderInlineCode(session.brief)}
+              </p>
               <pre className="mt-2 max-h-28 overflow-y-auto rounded-lg bg-slate-900 p-3 font-mono text-xs leading-relaxed text-amber-300">
                 {session.incident_logs}
               </pre>
@@ -697,7 +723,14 @@ export default function InternWorkbench({
                 <div className="flex items-center gap-2">
                   <Code2 className="h-4 w-4 text-indigo-600" />
                   <span className="text-sm font-bold text-slate-900">
-                    候选代码工作区 (`candidate.py`)
+                    候选代码工作区 (
+                    <code className="rounded bg-slate-100 px-1.5 py-0.5 font-mono text-xs text-indigo-700">
+                      candidate.py
+                    </code>
+                    )
+                  </span>
+                  <span className="text-[11px] font-normal text-slate-400">
+                    长行可横向滚动
                   </span>
                   {pasteCount > 0 && (
                     <span className="rounded bg-amber-100 px-2 py-0.5 text-xs font-semibold text-amber-800">
@@ -762,9 +795,19 @@ export default function InternWorkbench({
                   className="inline-flex shrink-0 items-center gap-1.5 rounded-xl bg-indigo-600 px-4 py-2.5 text-sm font-bold text-white shadow-sm hover:bg-indigo-700 disabled:opacity-60"
                 >
                   <Play className="h-4 w-4" />
-                  {loadingSubmit ? "0词元门禁 + 隔离压测中..." : "一键提交验证与评审"}
+                  {loadingSubmit
+                    ? `多智能体评审中（已耗时 ${elapsedSubmitSec}s）...`
+                    : "一键提交验证与评审"}
                 </button>
               </div>
+
+              {loadingSubmit && (
+                <div className="mt-2.5 rounded-xl border border-indigo-200 bg-indigo-50/80 px-3 py-2 text-xs leading-relaxed text-indigo-900">
+                  正在依次执行：<strong>0 词元前置门禁</strong> →{" "}
+                  <strong>隔离沙盒压测</strong> → <strong>3 位专员 Agent 并行取证</strong> →{" "}
+                  <strong>总审仲裁汇总</strong>（真实推理约需 15–30 秒，已耗时 {elapsedSubmitSec}s）
+                </div>
+              )}
 
               {/* Real Test Output Panel */}
               {latestSub && (
@@ -849,7 +892,7 @@ export default function InternWorkbench({
                         )}
                         <span>{m.speaker}</span>
                       </div>
-                      <div className="whitespace-pre-wrap">{m.content}</div>
+                      <div className="whitespace-pre-wrap">{renderInlineCode(m.content)}</div>
                     </div>
                   );
                 })}
@@ -929,7 +972,7 @@ export default function InternWorkbench({
                     className="w-full rounded-xl bg-emerald-600 px-3 py-2.5 text-xs font-bold text-white hover:bg-emerald-700 disabled:cursor-not-allowed disabled:bg-slate-200 disabled:text-slate-500"
                   >
                     {loadingQA
-                      ? "Reasoner 正在生成行号绑定追问..."
+                      ? `Reasoner 正在生成行号绑定追问（约 10–20 秒，已耗时 ${elapsedQASec}s）...`
                       : latestSub?.sandbox_passed
                       ? "进入靶向追问（生成 2 题 · 限时 90 秒/题）"
                       : "需先通过上方隔离压测，方可解锁靶向追问"}
@@ -950,7 +993,7 @@ export default function InternWorkbench({
                       )}
                     </div>
                     <p className="font-medium leading-relaxed text-slate-900">
-                      {qaQuestions[qaActiveIdx].question}
+                      {renderInlineCode(qaQuestions[qaActiveIdx].question)}
                     </p>
                   </div>
 
@@ -974,7 +1017,7 @@ export default function InternWorkbench({
                     className="w-full rounded-xl bg-slate-900 px-3 py-2.5 text-xs font-bold text-white hover:bg-slate-800"
                   >
                     {loadingQA
-                      ? "正在评估理解度与生成凭证..."
+                      ? `正在评估理解度与生成凭证（已耗时 ${elapsedQASec}s）...`
                       : qaActiveIdx < qaQuestions.length - 1
                       ? "下一题 →"
                       : "提交终审答辩并生成能力凭证"}
@@ -988,7 +1031,9 @@ export default function InternWorkbench({
                     <span>原理核验评级：{session.qa_evaluation.verdict}</span>
                     <span>{session.qa_evaluation.understanding_score} 分</span>
                   </div>
-                  <p className="mt-1 leading-relaxed text-slate-700">{session.qa_evaluation.feedback}</p>
+                  <p className="mt-1 leading-relaxed text-slate-700">
+                    {renderInlineCode(session.qa_evaluation.feedback)}
+                  </p>
                 </div>
               )}
             </div>
@@ -1107,7 +1152,7 @@ export default function InternWorkbench({
                               <span className="truncate">{d.title}</span>
                             </div>
                             <p className="mt-1 text-xs leading-relaxed text-slate-700">
-                              {d.plain_explanation}
+                              {renderInlineCode(d.plain_explanation)}
                             </p>
                           </div>
                         ))}
@@ -1131,7 +1176,7 @@ export default function InternWorkbench({
                             key={idx}
                             className="rounded-lg border border-amber-200 bg-amber-50/50 px-2.5 py-2 text-xs leading-relaxed text-amber-950"
                           >
-                            • {g}
+                            • {renderInlineCode(g)}
                           </li>
                         ))}
                       </ul>
@@ -1167,7 +1212,7 @@ export default function InternWorkbench({
                   </div>
                 </div>
                 <div className="rounded-lg bg-slate-800/80 p-2.5">
-                  <div className="text-xs text-slate-400">0词元门禁拦截省下</div>
+                  <div className="text-xs text-slate-400">0 词元门禁拦截省下</div>
                   <div className="font-mono text-sm font-bold text-amber-300">
                     {telemetry.saved_gate_tokens || 0} Tok
                   </div>

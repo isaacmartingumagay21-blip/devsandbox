@@ -481,6 +481,42 @@ def _run_contract_specialist(
 # Coordinator & Agent 4: Arbiter Reflection Synthesis
 # ---------------------------------------------------------------------------
 
+_META_CRITIQUE_MARKERS = (
+    "专员",
+    "Agent",
+    "Arbiter",
+    "驳回",
+    "误提升",
+    "误报",
+    "总审",
+    "仲裁",
+)
+
+
+def _clean_personal_gaps(raw_gaps: object, fallback_gaps: object) -> List[str]:
+    """Strip any Arbiter meta-critiques about specialist agents from student personal_gaps."""
+    def _filter_list(items: object) -> List[str]:
+        if not isinstance(items, list):
+            return []
+        cleaned: List[str] = []
+        seen = set()
+        for entry in items:
+            text = str(entry or "").strip()
+            if not text:
+                continue
+            if any(marker in text for marker in _META_CRITIQUE_MARKERS):
+                continue
+            if text not in seen:
+                seen.add(text)
+                cleaned.append(text)
+        return cleaned[:4]
+
+    primary = _filter_list(raw_gaps)
+    if primary:
+        return primary
+    return _filter_list(fallback_gaps)
+
+
 def run_multi_agent_review(
     session_id: str,
     static_prefix: str,
@@ -540,11 +576,13 @@ def run_multi_agent_review(
     arbiter_text = arbiter_reasoner.get("content", "")
 
     stages_schema = {s: "0到100之间的整数" for s in stages}
+    proc_gaps_hint = json.dumps(proc_rep.get("personal_gaps", []), ensure_ascii=False)
     synth_prompt = (
         f"任务：{lab['title']}，阶段列表：{json.dumps(stages, ensure_ascii=False)}\n"
         f"确定性压测：passed={sandbox_passed}, rules={sandbox_rules}\n"
         f"总行数：{total_lines}\n"
         f"带行号代码：\n{numbered_code}\n\n"
+        f"业务契约专员初筛的实习生个人能力短板（请据此精炼）：{proc_gaps_hint}\n"
         f"总审仲裁 Agent 交叉质证结论：\n{arbiter_text or json.dumps(specialist_reports, ensure_ascii=False)}\n\n"
         "请严格按如下 json 输出最终裁决（不要算加权总分，后端会确定性算分）：\n"
         "{\n"
@@ -552,7 +590,7 @@ def run_multi_agent_review(
         '  "project_defects": [\n'
         '    {"line": 1, "severity": "redline | warning | info", "rule_code": "...", "title": "...", "plain_explanation": "..."}\n'
         "  ],\n"
-        '  "personal_gaps": ["..."],\n'
+        '  "personal_gaps": ["仅针对实习生本人的工程思维/流程短板（1-3条），严禁写入对专员Agent的批评、误报驳回或仲裁过程"],\n'
         '  "hit_norm_codes": ["..."],\n'
         '  "arbitration_summary": "一句话说明如何综合三位专员并驳回/采纳意见",\n'
         '  "dismissed_false_positives": ["被总审驳回的误报点（可为空数组）"],\n'
@@ -630,7 +668,10 @@ def run_multi_agent_review(
         return {
             "stage_scores": cleaned_scores,
             "project_defects": defects,
-            "personal_gaps": [str(g) for g in d.get("personal_gaps", proc_rep.get("personal_gaps", []))[:4]],
+            "personal_gaps": _clean_personal_gaps(
+                d.get("personal_gaps", []),
+                proc_rep.get("personal_gaps", []),
+            ),
             "hit_norm_codes": sorted(all_hit_codes),
             "architect_summary": str(d.get("architect_summary", arb_summary)),
             "arbitration_summary": arb_summary,

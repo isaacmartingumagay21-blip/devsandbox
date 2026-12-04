@@ -9,6 +9,7 @@ import {
   Tooltip,
 } from "recharts";
 import { CheckCircle2, Download, ShieldAlert, ShieldCheck, X } from "lucide-react";
+import { renderInlineCode } from "../utils/inlineCode";
 
 const LAB_TITLE_MAP = {
   lab_concurrency_hotfix: "高并发优惠券秒杀超卖缺陷修复",
@@ -95,6 +96,7 @@ export default function CertificateModal({ open, onClose, data }) {
           </div>
           <button
             onClick={onClose}
+            aria-label="关闭弹窗"
             className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700"
           >
             <X className="h-5 w-5" />
@@ -166,7 +168,7 @@ export default function CertificateModal({ open, onClose, data }) {
                       tickCount={5}
                       axisLine={false}
                       tick={{ fill: "#64748b", fontSize: 10 }}
-                      tickFormatter={(v) => (v === 0 ? "" : String(v))}
+                      tickFormatter={(v) => (v === 0 || v === 100 ? "" : String(v))}
                     />
                     <Radar
                       name="能力得分"
@@ -219,7 +221,7 @@ export default function CertificateModal({ open, onClose, data }) {
                 ))}
                 {(data.personal_gaps || []).slice(0, 2).map((g, idx) => (
                   <div key={idx} className="rounded-lg border border-amber-200 bg-amber-50/60 p-2.5 text-amber-900">
-                    能力短板提示：{g}
+                    能力短板提示：{renderInlineCode(g)}
                   </div>
                 ))}
               </div>

@@ -176,7 +176,15 @@ export default function RoiTelemetryView({ isActive, onShowToast }) {
                 3. 异构模型分级路由 + 预算封顶熔断
               </div>
               <p className="mt-1 text-slate-600">
-                日常对话与 JSON 打标走 `deepseek-chat`，深度评审与防代写追问走 `deepseek-reasoner`，且支持一键切换接入“人民词元工厂”网关。
+                日常对话与 JSON 打标走{" "}
+                <code className="rounded bg-slate-200/70 px-1 py-0.5 font-mono text-[11px] text-indigo-700">
+                  deepseek-chat
+                </code>
+                ，深度评审与防代写追问走{" "}
+                <code className="rounded bg-slate-200/70 px-1 py-0.5 font-mono text-[11px] text-indigo-700">
+                  deepseek-reasoner
+                </code>
+                ，且支持一键切换接入“人民词元工厂”网关。
               </p>
             </div>
           </div>
