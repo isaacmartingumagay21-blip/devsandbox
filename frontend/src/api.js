@@ -113,6 +113,11 @@ export const api = {
       method: "POST",
       body: JSON.stringify({ code, paste_events_count: pasteEventsCount }),
     }),
+  submitStageDeliverable: (sessionId, stageName, content) =>
+    request(`/intern/sessions/${sessionId}/stage-deliverable`, {
+      method: "POST",
+      body: JSON.stringify({ stage_name: stageName, content }),
+    }),
   generateTargetedQA: (sessionId) =>
     request(`/intern/sessions/${sessionId}/targeted-qa/generate`, {
       method: "POST",

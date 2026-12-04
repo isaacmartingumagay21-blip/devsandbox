@@ -12,6 +12,7 @@ from app.engine.auth import get_current_user
 from app.engine.agents import (
     architect_code_review,
     compute_unified_diff,
+    evaluate_stage_deliverable,
     evaluate_targeted_answers,
     generate_targeted_questions,
     pm_chat_reply,
@@ -29,6 +30,7 @@ from app.engine.zero_token_gate import run_zero_token_gate
 from app.schemas import (
     ChatRequest,
     HintRequest,
+    StageDeliverableRequest,
     StartSessionRequest,
     SubmitCodeRequest,
     TargetedQASubmitRequest,
@@ -159,6 +161,7 @@ def _serialize_session(bundle: Dict) -> Dict:
         "paste_events_count": row["paste_events_count"],
         "qa_questions": json.loads(row["qa_questions_json"] or "[]"),
         "qa_evaluation": json.loads(row["qa_answers_json"] or "{}"),
+        "stage_deliverables": json.loads(row.get("stage_deliverables_json") or "{}"),
         "weights": json.loads(row["weights_json"]),
         "redlines": json.loads(row["redlines_json"]),
         "budget_cny": row["budget_cny"],
@@ -325,6 +328,7 @@ def submit_code(session_id: str, req: SubmitCodeRequest, current_user: Dict = De
     messages = json.loads(row["messages_json"] or "[]")
     round_no = (prev_subs[0]["round_no"] + 1) if prev_subs else 1
     diff_text = compute_unified_diff(lab["starter_code"], req.code)
+    stage_deliverables = json.loads(row.get("stage_deliverables_json") or "{}")
 
     # 1. Zero-Token Gatekeeper (AST + Regex secrets + signature)
     gate_res = run_zero_token_gate(req.code, lab.get("required_symbols"))
@@ -332,7 +336,7 @@ def submit_code(session_id: str, req: SubmitCodeRequest, current_user: Dict = De
         saved_tok = int(gate_res["estimated_saved_tokens"])
         record_token_ledger(
             session_id=session_id,
-            agent_name="0词元前置门禁 (Zero-Token Gate)",
+            agent_name="0 词元前置门禁 (Zero-Token Gate)",
             model="local-ast-gate",
             prompt_tokens=0,
             cache_hit_tokens=0,
@@ -353,6 +357,9 @@ def submit_code(session_id: str, req: SubmitCodeRequest, current_user: Dict = De
             for i in gate_res["issues"]
         ]
         stage_scores = {s: 45.0 for s in lab["pipeline_stages"]}
+        for s_name, meta in stage_deliverables.items():
+            if s_name in stage_scores and isinstance(meta, dict) and meta.get("score") is not None:
+                stage_scores[s_name] = float(meta["score"])
         weighted_score = compute_weighted_score(stage_scores, weights)
         redline_violations = [
             {"code": i["rule_code"], "title": i["title"], "detail": i["plain_explanation"]}
@@ -389,6 +396,10 @@ def submit_code(session_id: str, req: SubmitCodeRequest, current_user: Dict = De
             budget_cny=float(row["budget_cny"]),
         )
         stage_scores = agent_review["stage_scores"]
+        for s_name, meta in stage_deliverables.items():
+            if s_name in stage_scores and isinstance(meta, dict) and meta.get("score") is not None:
+                stage_scores[s_name] = float(meta["score"])
+        agent_review["stage_scores"] = stage_scores
         weighted_score = compute_weighted_score(stage_scores, weights)
 
         # Deterministic Redline Detection combining sandbox rules + agent defects
@@ -502,7 +513,113 @@ def submit_code(session_id: str, req: SubmitCodeRequest, current_user: Dict = De
     return _serialize_session(_load_session_and_task(session_id))
 
 
-@router.post("/sessions/{session_id}/targeted-qa/generate")
+@router.post("/sessions/{session_id}/stage-deliverable")
+def submit_stage_deliverable(
+    session_id: str,
+    req: StageDeliverableRequest,
+    current_user: Dict = Depends(get_current_user),
+) -> Dict:
+    bundle = _load_session_and_task(session_id, current_user)
+    row = bundle["row"]
+    subs = bundle["subs"]
+    lab = GOLDEN_LABS[row["lab_id"]]
+    stages = lab["pipeline_stages"]
+    if req.stage_name not in stages:
+        raise HTTPException(status_code=400, detail=f"无效阶段名称：{req.stage_name}")
+
+    messages = json.loads(row["messages_json"] or "[]")
+    eval_res = evaluate_stage_deliverable(
+        session_id=session_id,
+        lab=lab,
+        stage_name=req.stage_name,
+        content=req.content.strip(),
+        chat_history=messages,
+        budget_cny=float(row["budget_cny"]),
+    )
+
+    deliverables = json.loads(row.get("stage_deliverables_json") or "{}")
+    deliverables[req.stage_name] = {
+        "content": req.content.strip(),
+        "score": eval_res["score"],
+        "summary": eval_res["summary"],
+        "strengths": eval_res["strengths"],
+        "improvements": eval_res["improvements"],
+        "offline_fallback": eval_res["offline_fallback"],
+        "updated_at": utc_now_iso(),
+    }
+
+    stage_idx = stages.index(req.stage_name)
+    next_step = max(int(row["current_step_idx"]), min(len(stages) - 1, stage_idx + 1))
+
+    with db_session() as conn:
+        if subs:
+            latest_sub = subs[0]
+            agent_review = json.loads(latest_sub["agent_review_json"])
+            stage_scores = agent_review.get("stage_scores", {})
+            stage_scores[req.stage_name] = eval_res["score"]
+            agent_review["stage_scores"] = stage_scores
+
+            weights = json.loads(row["weights_json"])
+            redline_violations = json.loads(latest_sub["redline_violations_json"])
+            weighted_score = compute_weighted_score(stage_scores, weights)
+            delivery_gate = evaluate_delivery_gate(
+                weighted_score, float(row["pass_score"]), redline_violations
+            )
+            report_payload = json.loads(row["latest_report_json"] or "{}")
+            report_payload["weighted_score"] = weighted_score
+            report_payload["delivery_ready"] = delivery_gate["delivery_ready"]
+            report_payload["delivery_gate"] = delivery_gate
+
+            conn.execute(
+                """
+                UPDATE submissions
+                SET agent_review_json = ?, weighted_score = ?, delivery_ready = ?
+                WHERE id = ?
+                """,
+                (
+                    json.dumps(agent_review, ensure_ascii=False),
+                    weighted_score,
+                    1 if delivery_gate["delivery_ready"] else 0,
+                    latest_sub["id"],
+                ),
+            )
+            conn.execute(
+                """
+                UPDATE sessions
+                SET stage_deliverables_json = ?,
+                    current_step_idx = ?,
+                    latest_score = ?,
+                    latest_report_json = ?,
+                    updated_at = ?
+                WHERE id = ?
+                """,
+                (
+                    json.dumps(deliverables, ensure_ascii=False),
+                    next_step,
+                    weighted_score,
+                    json.dumps(report_payload, ensure_ascii=False),
+                    utc_now_iso(),
+                    session_id,
+                ),
+            )
+        else:
+            conn.execute(
+                """
+                UPDATE sessions
+                SET stage_deliverables_json = ?,
+                    current_step_idx = ?,
+                    updated_at = ?
+                WHERE id = ?
+                """,
+                (
+                    json.dumps(deliverables, ensure_ascii=False),
+                    next_step,
+                    utc_now_iso(),
+                    session_id,
+                ),
+            )
+
+    return _serialize_session(_load_session_and_task(session_id))
 def api_generate_targeted_qa(session_id: str, current_user: Dict = Depends(get_current_user)) -> Dict:
     bundle = _load_session_and_task(session_id, current_user)
     row = bundle["row"]

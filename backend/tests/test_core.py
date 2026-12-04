@@ -414,3 +414,55 @@ def test_clean_personal_gaps_filters_agent_meta_critiques():
         ["专员 Agent 内部备注", "修改代码前尚未向产品经理澄清限流边界"],
     )
     assert cleaned_fallback == ["修改代码前尚未向产品经理澄清限流边界"]
+
+
+def test_stage_deliverable_scoring_and_persistence():
+    from app.engine.agents import evaluate_stage_deliverable
+
+    init_db()
+    lab3 = GOLDEN_LABS["lab_ratelimit_api"]
+    spec_text = (
+        "1. 业务目标：实现带限流与规则校验的退款资格核验服务。\n"
+        "2. 限流契约：单个 client_id 在 1.0 秒滑动窗口最多 5 次请求，超限返回 code=429。\n"
+        "3. 退款边界：仅 0 <= order_days <= 7 且 is_opened=False 允许退款（code=200, approved=True）。\n"
+        "4. 异常策略：order_days < 0 或非数值返回 code=400。"
+    )
+    direct = evaluate_stage_deliverable(
+        session_id="sess_unit_deliv",
+        lab=lab3,
+        stage_name="模糊需求澄清",
+        content=spec_text,
+        chat_history=[],
+        budget_cny=1.0,
+    )
+    assert isinstance(direct["score"], float)
+    assert 0.0 <= direct["score"] <= 100.0
+    assert direct["summary"]
+
+    with TestClient(app) as client:
+        stu_login = client.post("/api/auth/login", json={"username": "student", "password": "123456"})
+        assert stu_login.status_code == 200
+        stu_headers = {"Authorization": f"Bearer {stu_login.json()['token']}"}
+
+        sess_r = client.post(
+            "/api/intern/sessions",
+            headers=stu_headers,
+            json={"task_id": "task_default_ratelimit"},
+        )
+        assert sess_r.status_code == 200
+        sess_id = sess_r.json()["session_id"]
+
+        deliv_r = client.post(
+            f"/api/intern/sessions/{sess_id}/stage-deliverable",
+            headers=stu_headers,
+            json={"stage_name": "模糊需求澄清", "content": spec_text},
+        )
+        assert deliv_r.status_code == 200
+        deliv_map = deliv_r.json()["stage_deliverables"]
+        assert "模糊需求澄清" in deliv_map
+        assert isinstance(deliv_map["模糊需求澄清"]["score"], (int, float))
+        assert deliv_map["模糊需求澄清"]["score"] > 0
+
+        get_r = client.get(f"/api/intern/sessions/{sess_id}", headers=stu_headers)
+        assert get_r.status_code == 200
+        assert get_r.json()["stage_deliverables"]["模糊需求澄清"]["content"] == spec_text

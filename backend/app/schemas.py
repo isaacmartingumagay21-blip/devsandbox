@@ -72,3 +72,8 @@ class TargetedQASubmitItem(BaseModel):
 class TargetedQASubmitRequest(BaseModel):
     answers: List[TargetedQASubmitItem]
     paste_events_count: int = 0
+
+
+class StageDeliverableRequest(BaseModel):
+    stage_name: str = Field(..., min_length=1)
+    content: str = Field(..., min_length=10)

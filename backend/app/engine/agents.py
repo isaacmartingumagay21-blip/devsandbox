@@ -508,3 +508,84 @@ def evaluate_targeted_answers(
         "qa_pairs": qa_pairs,
         "offline_fallback": True,
     }
+
+
+def evaluate_stage_deliverable(
+    session_id: str,
+    lab: Dict,
+    stage_name: str,
+    content: str,
+    chat_history: List[Dict],
+    budget_cny: float,
+) -> Dict:
+    """Evaluate a non-coding stage deliverable (e.g., requirement clarification or architecture design)."""
+    static_prefix = build_static_norm_prefix()
+    recent_chat = "\n".join(
+        f"{m.get('speaker', m.get('role'))}: {m.get('content', '')}"
+        for m in chat_history[-6:]
+    )
+    hidden_reqs = "\n".join(f"- {r}" for r in lab.get("hidden_requirements", []))
+
+    user_prompt = (
+        f"你正在评审实习生在阶段【{stage_name}】提交的规范化工程交付物。\n"
+        f"原始工单背景：{lab['brief']}\n"
+        f"参考隐性契约与考核要点：\n{hidden_reqs}\n\n"
+        f"最近需求澄清对话记录：\n{recent_chat or '（暂无对话记录）'}\n\n"
+        f"实习生提交的【{stage_name}】交付物文本：\n{content}\n\n"
+        "请评估该交付物是否清晰、结构化、准确覆盖核心契约/根因/接口/边界（无遗漏或编造），"
+        "严格输出 json：\n"
+        '{"score": 0到100之间的整数, "summary": "一句话评价质量", '
+        '"strengths": ["优点1", "优点2"], "improvements": ["可补充改进点1"]}'
+    )
+    res = call_chat_json(
+        static_prefix=static_prefix,
+        user_prompt=user_prompt,
+        agent_name=f"阶段交付物评审 ({stage_name})",
+        session_id=session_id,
+        budget_cny=budget_cny,
+    )
+    if res["ok"] and isinstance(res["data"], dict):
+        d = res["data"]
+        try:
+            score = clamp_score(float(d.get("score", 78)))
+        except (TypeError, ValueError):
+            score = 78.0
+        strengths = [str(s).strip() for s in d.get("strengths", [])[:3] if str(s).strip()]
+        improvements = [str(s).strip() for s in d.get("improvements", [])[:3] if str(s).strip()]
+        return {
+            "score": score,
+            "summary": str(d.get("summary", "已按规范化工程交付标准完成评估。")),
+            "strengths": strengths or ["能够将口语化/零散信息转化为结构化描述。"],
+            "improvements": improvements,
+            "offline_fallback": False,
+        }
+
+    # Deterministic offline scoring fallback when LLM is unavailable or unconfigured
+    txt = content.strip()
+    lower = txt.lower()
+    has_structure = any(tok in txt for tok in ("\n", "1.", "2.", "##", "-", "•", "："))
+    kws = {
+        "事务", "锁", "stock", "原子", "参数", "脱敏", "phone", "sql",
+        "限流", "429", "400", "200", "7", "拆封", "负数", "边界", "返回值", "异常",
+    }
+    kw_hits = sum(1 for kw in kws if kw in lower)
+    base = 60.0
+    if len(txt) >= 40:
+        base += 10.0
+    if len(txt) >= 90:
+        base += 6.0
+    if has_structure:
+        base += 8.0
+    base += min(10.0, kw_hits * 2.5)
+    score = clamp_score(min(92.0, base))
+    return {
+        "score": score,
+        "summary": f"[离线评分兜底] 已围绕结构化程度与核心契约要素命中数给出阶段得分（{score} 分）。",
+        "strengths": [
+            "文本结构较清晰，能分条梳理核心要素。" if has_structure else "已记录基本工程描述。"
+        ],
+        "improvements": []
+        if kw_hits >= 3
+        else ["建议进一步补充具体的异常边界（如非法输入、超时/限流码或并发锁机制）。"],
+        "offline_fallback": True,
+    }

@@ -72,6 +72,7 @@ CREATE TABLE IF NOT EXISTS sessions (
     paste_events_count INTEGER NOT NULL DEFAULT 0,
     qa_questions_json TEXT NOT NULL DEFAULT '[]',
     qa_answers_json TEXT NOT NULL DEFAULT '[]',
+    stage_deliverables_json TEXT NOT NULL DEFAULT '{}',
     total_tokens INTEGER NOT NULL DEFAULT 0,
     cache_hit_tokens INTEGER NOT NULL DEFAULT 0,
     saved_gate_tokens INTEGER NOT NULL DEFAULT 0,
@@ -135,6 +136,8 @@ def _create_schema_and_seed(conn: sqlite3.Connection) -> None:
     sess_cols = {r[1] for r in conn.execute("PRAGMA table_info(sessions)").fetchall()}
     if "user_id" not in sess_cols:
         conn.execute("ALTER TABLE sessions ADD COLUMN user_id TEXT NOT NULL DEFAULT ''")
+    if "stage_deliverables_json" not in sess_cols:
+        conn.execute("ALTER TABLE sessions ADD COLUMN stage_deliverables_json TEXT NOT NULL DEFAULT '{}'")
     now = utc_now_iso()
 
     # Seed ready-to-use demo student & enterprise accounts if not present

@@ -1,15 +1,18 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
-  Activity,
-  AlertTriangle,
+  ArrowLeft,
+  ArrowRight,
   Award,
+  BookOpen,
   Bot,
   CheckCircle2,
   Clock,
   Code2,
   Cpu,
+  FileText,
   Flame,
   HelpCircle,
+  KeyRound,
   Lock,
   Play,
   RotateCcw,
@@ -22,6 +25,7 @@ import {
 } from "lucide-react";
 import { api } from "../api";
 import CertificateModal from "./CertificateModal";
+import TelemetryDrawer from "./TelemetryDrawer";
 import { renderInlineCode } from "../utils/inlineCode";
 
 const SESSION_STORAGE_KEY = "devsandbox_active_session_id";
@@ -44,10 +48,63 @@ const QUICK_QUESTIONS_BY_LAB = {
   ],
 };
 
+function getStageKind(stageName = "") {
+  if (
+    stageName.includes("编码") ||
+    stageName.includes("修复") ||
+    stageName.includes("重构")
+  ) {
+    return "coding";
+  }
+  if (stageName.includes("压测")) {
+    return "testing";
+  }
+  if (stageName.includes("追问")) {
+    return "qa";
+  }
+  return "deliverable";
+}
+
+function getDeliverableTemplate(labId, stageName) {
+  if (stageName === "模糊需求澄清") {
+    return (
+      "【规范化需求规格书（PRD 摘要）】\n" +
+      "1. 业务目标：为企业提供防刷且规则严格可控的退款资格核验服务，杜绝越权放行与大模型幻觉承诺。\n" +
+      "2. 接口限流契约：单个 client_id 在 1.0 秒滑动窗口内最多放行 5 次请求；超出阈值返回 {'code': 429, 'approved': False, 'reason': 'rate_limited'}。\n" +
+      "3. 退款判定边界：仅当 0 <= order_days <= 7 且 is_opened == False（未拆封）时准予退款（code=200, approved=True）；超过 7 天或已拆封返回 code=200, approved=False。\n" +
+      "4. 非法输入策略：order_days < 0 或非合法数值/非布尔参数必须拦截并返回 code=400, approved=False。"
+    );
+  }
+  if (stageName === "架构与接口设计") {
+    return (
+      "【架构与接口设计说明】\n" +
+      "1. 核心服务类与状态管理：定义 RefundPolicyService(max_requests=5, window_sec=1.0)，使用 Dict[str, deque] 按 client_id 维护请求时间戳队列。\n" +
+      "2. check_rate_limit(client_id, now_ts) -> bool：清理早于 now_ts - window_sec 的过期时间戳，若队列长度 >= max_requests 返回 False，否则入队并返回 True。\n" +
+      "3. handle_refund_query(client_id, order_days, is_opened, now_ts) -> dict：先鉴权/校验输入合法性（非法返回 code=400），再调用限流判断（超限返回 code=429），最后按 0<=order_days<=7 且未拆封返回 code=200 结论。"
+    );
+  }
+  if (stageName === "日志排障与根因定位") {
+    return (
+      "【线上告警排障与根因定位报告】\n" +
+      "1. 故障现象：30 并发抢购 10 张限量优惠券后，claims 领券记录数超过 10，coupons.stock 跌破 0 触发 CWE-362 资损告警。\n" +
+      "2. 根因定位：当前 claim_coupon 将 SELECT 库存校验与 UPDATE 扣减拆分为两次独立操作，且中间存在业务校验耗时窗口，导致多个线程同时读到剩余库存 > 0 后并发扣减成负数。\n" +
+      "3. 修复方案：使用显式写事务 BEGIN IMMEDIATE 加锁，并将扣减语句合并为原子条件更新 UPDATE coupons SET stock = stock - 1 WHERE id = ? AND stock > 0，依据 cur.rowcount == 1 决定提交或回滚返回 False。"
+    );
+  }
+  if (stageName === "遗留代码解读与接口对齐") {
+    return (
+      "【遗留模块梳理与安全改造方案】\n" +
+      "1. 现有契约梳理：接口 query_user_orders(db_path, username, status_filter=None, logger_fn=print) 需返回指定用户的订单字典列表。\n" +
+      "2. 安全与功能缺口：① SQL 字符串拼接存在 CWE-89 注入漏洞；② 未实现可选 status_filter 过滤逻辑；③ logger_fn 直接打印明文 11 位手机号违反 CWE-532 合规要求。\n" +
+      "3. 改造要点：全面使用 SQLite `?` 参数化查询；status_filter 非空时追加 `AND status = ?`；实现中间四位脱敏函数统一处理日志与返回字段；非法空 username 安全返回 `[]`。"
+    );
+  }
+  return `【${stageName} 规范化交付物】\n1. 核心目标与契约口径：\n2. 关键边界条件与异常处理：\n3. 风险与验证要点：`;
+}
+
 export default function InternWorkbench({
   tasks,
   currentUser,
-  selectedTaskId,
   onSelectTaskId,
   launchRequest,
   snapshotMode,
@@ -55,10 +112,20 @@ export default function InternWorkbench({
   onShowToast,
 }) {
   const [internName, setInternName] = useState(currentUser?.display_name || "李同学");
+  const [viewMode, setViewMode] = useState("hub"); // "hub" | "stage"
+  const [activeStageIdx, setActiveStageIdx] = useState(0);
+
   const [session, setSession] = useState(null);
   const [mySessions, setMySessions] = useState([]);
   const [inviteCodeInput, setInviteCodeInput] = useState("");
   const [loadingInvite, setLoadingInvite] = useState(false);
+
+  // Per-stage deliverable editor state
+  const [deliverableText, setDeliverableText] = useState("");
+  const [loadingDeliverable, setLoadingDeliverable] = useState(false);
+  const [elapsedDeliverableSec, setElapsedDeliverableSec] = useState(0);
+
+  // Coding & Verification state
   const [code, setCode] = useState("");
   const [chatInput, setChatInput] = useState("");
   const [loadingSubmit, setLoadingSubmit] = useState(false);
@@ -83,7 +150,6 @@ export default function InternWorkbench({
   const gutterRef = useRef(null);
   const initializedRef = useRef(false);
 
-  // Save active session_id to sessionStorage so refresh restores current work
   useEffect(() => {
     if (session?.session_id) {
       sessionStorage.setItem(SESSION_STORAGE_KEY, session.session_id);
@@ -101,55 +167,26 @@ export default function InternWorkbench({
     }
   };
 
-  // Restore saved session or most recent historical session on first mount; otherwise start first task
+  // Sync deliverable editor text whenever active stage or session changes
+  useEffect(() => {
+    if (!session?.pipeline_stages) return;
+    const stName = session.pipeline_stages[activeStageIdx];
+    if (!stName) return;
+    const saved = session.stage_deliverables?.[stName]?.content || "";
+    setDeliverableText(saved);
+  }, [session?.session_id, session?.stage_deliverables, activeStageIdx, session?.pipeline_stages]);
+
+  // On initial mount: load history cleanly; start on Task Hub unless returning to an active session
   useEffect(() => {
     if (initializedRef.current || tasks.length === 0 || snapshotMode) return;
     initializedRef.current = true;
-
-    const bootSession = async () => {
-      const historyList = await loadMySessions();
-      const savedId = sessionStorage.getItem(SESSION_STORAGE_KEY);
-      if (savedId) {
-        try {
-          const restored = await api.getSession(savedId);
-          setSession(restored);
-          setCode(restored.current_code || "");
-          setInternName(restored.intern_name || currentUser?.display_name || "李同学");
-          onSelectTaskId?.(restored.task_id);
-          if (restored.qa_questions?.length > 0 && !restored.qa_evaluation?.understanding_score) {
-            setQaQuestions(restored.qa_questions);
-          }
-          return;
-        } catch {
-          sessionStorage.removeItem(SESSION_STORAGE_KEY);
-        }
-      }
-      if (historyList.length > 0) {
-        try {
-          const latestRestored = await api.getSession(historyList[0].session_id);
-          setSession(latestRestored);
-          setCode(latestRestored.current_code || "");
-          setInternName(latestRestored.intern_name || currentUser?.display_name || "李同学");
-          onSelectTaskId?.(latestRestored.task_id);
-          if (latestRestored.qa_questions?.length > 0 && !latestRestored.qa_evaluation?.understanding_score) {
-            setQaQuestions(latestRestored.qa_questions);
-          }
-          return;
-        } catch {
-          // Fall through to starting a new session
-        }
-      }
-      const targetId = selectedTaskId || tasks[0].id;
-      await handleStartSession(targetId, currentUser?.display_name || internName);
-    };
-    bootSession();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    loadMySessions();
   }, [tasks.length, snapshotMode]);
 
-  // Start a new session explicitly when Enterprise dispatches a task
+  // Explicit launch from EnterprisePortal goes straight into stage view
   useEffect(() => {
     if (launchRequest?.seq > 0 && launchRequest.taskId) {
-      handleStartSession(launchRequest.taskId, internName);
+      handleStartSession(launchRequest.taskId, currentUser?.display_name || internName, true);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [launchRequest?.seq]);
@@ -176,7 +213,7 @@ export default function InternWorkbench({
     return () => clearInterval(timer);
   }, [qaStarted, qaSecondsLeft, qaActiveIdx, qaQuestions]);
 
-  // Honest elapsed-time timers for long multi-agent calls
+  // Honest elapsed-time timers
   useEffect(() => {
     if (!loadingSubmit) {
       setElapsedSubmitSec(0);
@@ -197,52 +234,68 @@ export default function InternWorkbench({
     return () => clearInterval(t);
   }, [loadingQA]);
 
-  const handleStartSession = async (taskId = selectedTaskId, name = internName) => {
-    if (!taskId) return;
+  useEffect(() => {
+    if (!loadingDeliverable) {
+      setElapsedDeliverableSec(0);
+      return;
+    }
+    setElapsedDeliverableSec(0);
+    const t = setInterval(() => setElapsedDeliverableSec((s) => s + 1), 1000);
+    return () => clearInterval(t);
+  }, [loadingDeliverable]);
+
+  const hydrateSession = (data, enterStage = true) => {
+    setSession(data);
+    setCode(data.current_code || "");
+    setInternName(data.intern_name || currentUser?.display_name || "李同学");
+    onSelectTaskId?.(data.task_id);
+    setQaStarted(false);
+    setQaAnswers({});
+    setQaElapsedMap({});
+    setQaTimedOutMap({});
+    setQaQuestions(data.qa_questions || []);
+    setPasteCount(0);
+    if (enterStage) {
+      const maxIdx = Math.max(0, (data.pipeline_stages || []).length - 1);
+      setActiveStageIdx(Math.min(maxIdx, Number(data.current_step_idx || 0)));
+      setViewMode("stage");
+    }
+  };
+
+  const handleStartSession = async (taskId, overrideName, enterStage = true) => {
     try {
-      const data = await api.startSession(taskId, name);
-      setSession(data);
-      setCode(data.current_code || "");
-      setPasteCount(0);
-      setQaQuestions([]);
-      setQaAnswers({});
-      setQaStarted(false);
-      setQaActiveIdx(0);
-      setQaSecondsLeft(90);
+      const nameToUse = (overrideName ?? internName).trim() || "李同学";
+      const data = await api.startSession(taskId, nameToUse);
+      hydrateSession(data, enterStage);
       loadMySessions();
     } catch (err) {
       onShowToast?.(err.message, "error");
     }
   };
 
-  const handleSwitchHistorySession = async (histSessionId) => {
-    if (!histSessionId) return;
+  const handleLoadHistorySession = async (sessionId) => {
+    if (!sessionId) return;
     try {
-      const restored = await api.getSession(histSessionId);
-      setSession(restored);
-      setCode(restored.current_code || "");
-      onSelectTaskId?.(restored.task_id);
-      setPasteCount(0);
-      setQaQuestions(restored.qa_questions || []);
-      setQaStarted(false);
-      onShowToast?.(`已切换至历史实训记录：${restored.task_title}`, "info");
+      const data = await api.getSession(sessionId);
+      hydrateSession(data, true);
     } catch (err) {
       onShowToast?.(err.message, "error");
     }
   };
 
-  const handleEnterByInviteCode = async (e) => {
-    e?.preventDefault();
-    const trimmed = inviteCodeInput.trim();
-    if (!trimmed || loadingInvite) return;
+  const handleJoinByInviteCode = async (e) => {
+    e.preventDefault();
+    const cleaned = inviteCodeInput.trim().toUpperCase();
+    if (!cleaned) {
+      onShowToast?.("请输入企业考核口令（如 HOTFIX-101）", "error");
+      return;
+    }
     setLoadingInvite(true);
     try {
-      const res = await api.getTaskByCode(trimmed);
+      const res = await api.getTaskByCode(cleaned);
       const task = res.task;
-      onSelectTaskId?.(task.id);
-      await handleStartSession(task.id, currentUser?.display_name || internName);
-      setInviteCodeInput("");
       onShowToast?.(`口令 [${task.invite_code}] 验证成功，已进入：${task.title}`, "success");
+      await handleStartSession(task.id, currentUser?.display_name || internName, true);
     } catch (err) {
       onShowToast?.(err.message, "error");
     } finally {
@@ -250,11 +303,13 @@ export default function InternWorkbench({
     }
   };
 
-  const sendChatMessage = async (msg) => {
-    if (!msg.trim() || !session || loadingChat) return;
+  const sendChatMessage = async (msgText) => {
+    const trimmed = msgText.trim();
+    if (!trimmed || !session || loadingChat) return;
+    setChatInput("");
     setLoadingChat(true);
     try {
-      const res = await api.sendChat(session.session_id, msg.trim());
+      const res = await api.sendChat(session.session_id, trimmed);
       setSession((prev) => ({
         ...prev,
         messages: res.messages,
@@ -269,11 +324,8 @@ export default function InternWorkbench({
   };
 
   const handleSendChat = async (e) => {
-    e?.preventDefault();
-    if (!chatInput.trim() || !session || loadingChat) return;
-    const msg = chatInput.trim();
-    setChatInput("");
-    await sendChatMessage(msg);
+    e.preventDefault();
+    await sendChatMessage(chatInput);
   };
 
   const handleHint = async (level) => {
@@ -294,6 +346,26 @@ export default function InternWorkbench({
     }
   };
 
+  const handleSubmitDeliverable = async (stageName) => {
+    if (!session || loadingDeliverable) return;
+    const trimmed = deliverableText.trim();
+    if (trimmed.length < 10) {
+      onShowToast?.("请至少输入 10 个字以上的规范化交付内容再提交评分。", "error");
+      return;
+    }
+    setLoadingDeliverable(true);
+    try {
+      const updated = await api.submitStageDeliverable(session.session_id, stageName, trimmed);
+      setSession(updated);
+      const earned = updated.stage_deliverables?.[stageName]?.score;
+      onShowToast?.(`【${stageName}】交付物评分完成：${earned ?? "--"} 分`, "success");
+    } catch (err) {
+      onShowToast?.(err.message, "error");
+    } finally {
+      setLoadingDeliverable(false);
+    }
+  };
+
   const handleSubmitCode = async () => {
     if (!session || loadingSubmit) return;
     setLoadingSubmit(true);
@@ -302,11 +374,21 @@ export default function InternWorkbench({
       setSession(updated);
       setPasteCount(0);
       loadMySessions();
+
+      // Switch to Testing & Review stage so the user sees results on a clean dedicated page
+      const testIdx = (updated.pipeline_stages || []).findIndex(
+        (s) => getStageKind(s) === "testing"
+      );
+      if (testIdx >= 0) {
+        setActiveStageIdx(testIdx);
+      }
+
+      const sub = updated.latest_submission;
       onShowToast?.(
-        updated.latest_submission?.sandbox_passed
-          ? "隔离测试全绿通过！请完成防代写靶向追问以生成交付凭证。"
-          : `本轮综合评分 ${updated.latest_score} 分，已定位缺陷请按右侧提示修复。`,
-        updated.latest_submission?.sandbox_passed ? "success" : "info"
+        sub?.sandbox_passed
+          ? "隔离压测全绿通过！已进入压测诊断页，可继续完成靶向追问。"
+          : "已生成隔离压测与多智能体诊断报告，请查看精确行号缺陷并修改重交。",
+        sub?.sandbox_passed ? "success" : "info"
       );
     } catch (err) {
       onShowToast?.(err.message, "error");
@@ -321,13 +403,10 @@ export default function InternWorkbench({
     try {
       const res = await api.generateTargetedQA(session.session_id);
       setQaQuestions(res.questions || []);
-      setQaAnswers({});
       setQaActiveIdx(0);
       setQaSecondsLeft(90);
-      setQaElapsedMap({});
-      setQaTimedOutMap({});
       setQaStarted(true);
-      setSession((prev) => ({ ...prev, qa_questions: res.questions, telemetry: res.telemetry }));
+      setSession((prev) => ({ ...prev, telemetry: res.telemetry }));
     } catch (err) {
       onShowToast?.(err.message, "error");
     } finally {
@@ -443,17 +522,13 @@ export default function InternWorkbench({
                 </span>
               )}
             </div>
-            <div className="space-y-2">
+            <div className="space-y-2 text-xs">
               {(snap.project_defects || []).map((d, i) => (
-                <div key={i} className="rounded-lg border border-slate-200 p-2.5 text-xs">
-                  <div className="flex items-center gap-1.5 font-semibold text-slate-900">
-                    <span className="rounded bg-slate-100 px-1.5 py-0.5 font-mono">
-                      L{String(d.line).padStart(3, "0")}
-                    </span>
-                    <span className="text-rose-700">[{d.rule_code}]</span>
-                    <span>{d.title}</span>
+                <div key={i} className="rounded-lg border border-slate-200 p-2.5">
+                  <div className="font-bold text-slate-900">
+                    L{String(d.line).padStart(3, "0")} · [{d.rule_code}] {d.title}
                   </div>
-                  <p className="mt-1 leading-relaxed text-slate-600">{d.plain_explanation}</p>
+                  <p className="mt-1 text-slate-600">{renderInlineCode(d.plain_explanation)}</p>
                 </div>
               ))}
             </div>
@@ -492,182 +567,278 @@ export default function InternWorkbench({
     );
   }
 
-  const latestSub = session?.latest_submission;
-  const review = latestSub?.agent_review || {};
-  const gate = session?.latest_report?.delivery_gate || {};
-  const scoreDelta = session?.latest_report?.score_delta || {};
-  const telemetry = session?.telemetry || {};
-  const budgetRatio = session
-    ? Math.min(100, Math.round(((telemetry.total_cost_cny || 0) / (session.budget_cny || 1)) * 100))
-    : 0;
-  const currentDefects = review.project_defects || [];
-  const personalGaps = review.personal_gaps || [];
-  const hasInternChatted = (session?.messages || []).some((m) => m.role === "intern");
-  const quickQuestions = QUICK_QUESTIONS_BY_LAB[session?.lab_id] || QUICK_QUESTIONS_BY_LAB.lab_concurrency_hotfix;
-
-  const certData = session
-    ? {
-        session_id: session.session_id,
-        intern_name: session.intern_name,
-        task_title: session.task_title,
-        lab_id: session.lab_id,
-        latest_score: session.latest_score,
-        delivery_gate: gate,
-        stage_scores: review.stage_scores || {},
-        project_defects: currentDefects,
-        personal_gaps: personalGaps,
-        redline_violations: latestSub?.redline_violations || [],
-        sandbox_output: latestSub?.sandbox_output || {},
-        certificate: session.latest_report?.certificate || {},
-      }
-    : null;
-
-  return (
-    <div className="space-y-4">
-      {/* Top Session Control + Adaptive Pipeline */}
-      <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
-        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-3">
-          <div className="flex flex-wrap items-center gap-2.5">
-            <select
-              value={selectedTaskId}
-              onChange={(e) => {
-                onSelectTaskId(e.target.value);
-                handleStartSession(e.target.value, currentUser?.display_name || internName);
-              }}
-              className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-medium text-slate-800 focus:border-indigo-500 focus:outline-none"
-            >
-              {tasks.map((t) => (
-                <option key={t.id} value={t.id}>
-                  [{t.state_label}] {t.title}
-                </option>
-              ))}
-            </select>
-
-            <span className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-bold text-slate-700">
-              实名考生：{currentUser?.display_name || internName}
-              {currentUser?.org_name ? ` · ${currentUser.org_name}` : ""}
-            </span>
-
-            <button
-              onClick={() => handleStartSession(selectedTaskId, currentUser?.display_name || internName)}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 px-3.5 py-2 text-xs font-semibold text-white hover:bg-slate-800"
-            >
-              <Play className="h-3.5 w-3.5" />
-              开启新实训会话
-            </button>
-
-            {/* Invite Code Entry */}
-            <form onSubmit={handleEnterByInviteCode} className="flex items-center gap-1.5">
-              <input
-                type="text"
-                value={inviteCodeInput}
-                onChange={(e) => setInviteCodeInput(e.target.value)}
-                placeholder="输入考核口令如 HOTFIX-101"
-                className="w-44 rounded-lg border border-slate-300 px-2.5 py-2 font-mono text-xs text-slate-800 uppercase focus:border-indigo-500 focus:outline-none"
-              />
-              <button
-                type="submit"
-                disabled={loadingInvite}
-                className="rounded-lg border border-indigo-200 bg-indigo-50 px-3 py-2 text-xs font-bold text-indigo-700 hover:bg-indigo-100 disabled:opacity-50"
-              >
-                {loadingInvite ? "核验中..." : "凭口令入场"}
-              </button>
-            </form>
-
-            {/* My Historical Sessions Selector */}
-            {mySessions.length > 0 && (
-              <select
-                value={session?.session_id || ""}
-                onChange={(e) => handleSwitchHistorySession(e.target.value)}
-                className="max-w-xs rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-xs font-medium text-slate-700"
-              >
-                {mySessions.map((ms) => {
-                  const tag =
-                    ms.supervisor_decision === "approved"
-                      ? "已准予交付"
-                      : ms.supervisor_decision === "rejected"
-                      ? "已退回补强"
-                      : "待终审";
-                  return (
-                    <option key={ms.session_id} value={ms.session_id}>
-                      记录：{ms.task_title} | {ms.latest_score ?? "--"}分 | {tag}
-                    </option>
-                  );
-                })}
-              </select>
-            )}
-          </div>
-
-          {session && (
-            <div className="flex flex-wrap items-center gap-3 text-xs">
-              <span
-                className={`inline-flex items-center gap-1 rounded-full px-3 py-1.5 font-semibold ${
-                  session.mode === "exam"
-                    ? "bg-rose-100 text-rose-800"
-                    : "bg-indigo-100 text-indigo-800"
-                }`}
-              >
-                {session.mode === "exam" ? (
-                  <>
-                    <Lock className="h-3.5 w-3.5" /> 考核态 · 闭卷锁提示
-                  </>
-                ) : (
-                  <>
-                    <Sparkles className="h-3.5 w-3.5" /> 训练态 · 3级提示开启
-                  </>
-                )}
-              </span>
-
-              <div className="flex items-center gap-2 rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5">
-                <span className="text-slate-600">词元预算:</span>
-                <div className="h-2 w-24 overflow-hidden rounded-full bg-slate-200">
-                  <div
-                    className={`h-full ${budgetRatio >= 85 ? "bg-rose-500" : "bg-emerald-500"}`}
-                    style={{ width: `${Math.max(4, budgetRatio)}%` }}
-                  />
-                </div>
-                <span className="font-mono font-semibold text-slate-800">
-                  ¥{(telemetry.total_cost_cny || 0).toFixed(4)} / ¥{(session.budget_cny || 1).toFixed(2)}
-                </span>
-              </div>
+  // ==================== VIEW A: TASK HUB (SEPARATED INVITE VS BUILT-IN LABS) ====================
+  if (viewMode === "hub" || !session) {
+    return (
+      <div className="mx-auto max-w-6xl space-y-6">
+        {/* Welcome / Identity Header */}
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-white px-5 py-4 shadow-sm">
+          <div className="flex items-center gap-3">
+            <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-indigo-50 text-indigo-700">
+              <User className="h-5 w-5" />
             </div>
+            <div>
+              <h2 className="text-base font-extrabold text-slate-900">
+                实训任务大厅 · {currentUser?.display_name || internName}
+              </h2>
+              <p className="text-xs text-slate-500">
+                请选择通过企业考核口令入场，或进入平台内置靶场开展分步实战练习；每个开发环节独立成页，所获分数直接计入总评分权重。
+              </p>
+            </div>
+          </div>
+          {session && (
+            <button
+              type="button"
+              onClick={() => setViewMode("stage")}
+              className="inline-flex items-center gap-1.5 rounded-xl bg-indigo-600 px-4 py-2 text-xs font-bold text-white hover:bg-indigo-700"
+            >
+              回到当前任务：{session.task_title}
+              <ArrowRight className="h-3.5 w-3.5" />
+            </button>
           )}
         </div>
 
-        {/* Adaptive Dynamic Pipeline Steps */}
-        {session && (
-          <div className="mt-3 flex flex-wrap items-center gap-2">
-            <span className="mr-1 text-xs font-semibold text-slate-600">
-              自适应开发流程（{session.state_label}）：
-            </span>
-            {(session.pipeline_stages || []).map((stage, idx) => {
-              const active = idx === session.current_step_idx;
-              const done = idx < session.current_step_idx || session.status === "completed";
-              return (
-                <div
-                  key={stage}
-                  className={`flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-semibold ${
-                    done
-                      ? "border-emerald-200 bg-emerald-50 text-emerald-800"
-                      : active
-                      ? "border-indigo-300 bg-indigo-50 text-indigo-800 ring-2 ring-indigo-100"
-                      : "border-slate-200 bg-slate-50 text-slate-500"
-                  }`}
+        {/* Dedicated 1: Invite Code Entry (Separated from Built-in Labs) */}
+        <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
+          <section className="flex flex-col justify-between rounded-2xl border border-emerald-200 bg-white p-5 shadow-sm lg:col-span-5">
+            <div>
+              <div className="inline-flex items-center gap-1.5 rounded-full bg-emerald-50 px-2.5 py-1 text-xs font-bold text-emerald-700">
+                <KeyRound className="h-3.5 w-3.5" />
+                入口 1 · 企业派发考核任务
+              </div>
+              <h3 className="mt-3 text-lg font-extrabold text-slate-900">
+                凭考核口令入场
+              </h3>
+              <p className="mt-1.5 text-xs leading-relaxed text-slate-600">
+                输入企业主管发给你的任务口令，加载该企业专属的业务背景、阶段权重比例与交付一票否决红线。
+              </p>
+              <form onSubmit={handleJoinByInviteCode} className="mt-4 flex gap-2">
+                <input
+                  type="text"
+                  value={inviteCodeInput}
+                  onChange={(e) => setInviteCodeInput(e.target.value)}
+                  placeholder="输入口令，如 HOTFIX-101 / TASK-XXXX"
+                  className="flex-1 rounded-xl border border-slate-300 px-3 py-2.5 font-mono text-sm uppercase focus:border-emerald-500 focus:outline-none"
+                />
+                <button
+                  type="submit"
+                  disabled={loadingInvite}
+                  className="shrink-0 rounded-xl bg-emerald-600 px-4 py-2.5 text-xs font-bold text-white hover:bg-emerald-700 disabled:opacity-60"
                 >
-                  <span className="font-mono font-bold">{idx + 1}.</span>
-                  <span>{stage}</span>
-                  <span className="opacity-75">
-                    ({session.weights?.[stage] ?? 0}%)
-                  </span>
-                </div>
-              );
-            })}
+                  {loadingInvite ? "核验中..." : "核验入场"}
+                </button>
+              </form>
+            </div>
+
+            <div className="mt-4 rounded-xl bg-slate-50 p-3 text-xs text-slate-600">
+              预置演示口令参考：<code className="font-mono font-bold text-slate-800">HOTFIX-101</code>（故障排查）、{" "}
+              <code className="font-mono font-bold text-slate-800">SEC-202</code>（增量开发）、{" "}
+              <code className="font-mono font-bold text-slate-800">API-303</code>（考核闭卷）
+            </div>
+          </section>
+
+          {/* Dedicated 2: Built-in Practice Labs */}
+          <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm lg:col-span-7">
+            <div className="flex items-center justify-between gap-2">
+              <div className="inline-flex items-center gap-1.5 rounded-full bg-indigo-50 px-2.5 py-1 text-xs font-bold text-indigo-700">
+                <BookOpen className="h-3.5 w-3.5" />
+                入口 2 · 平台内置实训靶场
+              </div>
+              <span className="text-xs text-slate-400">独立于企业自定义派题的自由练习库</span>
+            </div>
+
+            <div className="mt-3 grid grid-cols-1 gap-3 md:grid-cols-3">
+              {tasks.slice(0, 3).map((t) => {
+                const stages = Object.keys(t.weights || {});
+                return (
+                  <div
+                    key={t.id}
+                    className="flex flex-col justify-between rounded-xl border border-slate-200 bg-slate-50/60 p-3.5 transition hover:border-indigo-300 hover:bg-white"
+                  >
+                    <div>
+                      <div className="flex items-center justify-between gap-1.5">
+                        <span className="rounded bg-indigo-100 px-2 py-0.5 text-[11px] font-bold text-indigo-800">
+                          {t.state_label}
+                        </span>
+                        <span className="font-mono text-[11px] text-slate-500">
+                          {t.invite_code}
+                        </span>
+                      </div>
+                      <h4 className="mt-2 text-sm font-bold leading-snug text-slate-900">
+                        {t.title}
+                      </h4>
+                      <div className="mt-2 space-y-1">
+                        {stages.map((st, idx) => (
+                          <div
+                            key={st}
+                            className="flex items-center justify-between text-[11px] text-slate-600"
+                          >
+                            <span className="truncate">
+                              {idx + 1}. {st}
+                            </span>
+                            <span className="font-mono text-slate-500">
+                              {t.weights[st]}%
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={() => handleStartSession(t.id, currentUser?.display_name || internName, true)}
+                      className="mt-3 inline-flex w-full items-center justify-center gap-1.5 rounded-lg bg-slate-900 px-3 py-2 text-xs font-bold text-white hover:bg-indigo-600"
+                    >
+                      开始实训
+                      <ArrowRight className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                );
+              })}
+            </div>
+          </section>
+        </div>
+
+        {/* Dedicated 3: My Historical Sessions */}
+        <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+          <div className="mb-3 flex items-center justify-between">
+            <h3 className="text-sm font-bold text-slate-900">
+              我的实训与考核记录（{mySessions.length}）
+            </h3>
+            <span className="text-xs text-slate-400">可随时恢复进度或查看企业主管终审意见</span>
           </div>
-        )}
+          {mySessions.length === 0 ? (
+            <p className="rounded-xl bg-slate-50 p-4 text-center text-xs text-slate-500">
+              暂无历史实训记录，请在上方输入考核口令或选择一个内置靶场开始。
+            </p>
+          ) : (
+            <div className="grid grid-cols-1 gap-2.5 md:grid-cols-2 lg:grid-cols-3">
+              {mySessions.map((ms) => {
+                const verdictText =
+                  ms.supervisor_decision === "approved"
+                    ? "已准予交付"
+                    : ms.supervisor_decision === "rejected"
+                    ? "已退回补强"
+                    : "待终审";
+                const verdictCls =
+                  ms.supervisor_decision === "approved"
+                    ? "bg-emerald-100 text-emerald-800"
+                    : ms.supervisor_decision === "rejected"
+                    ? "bg-rose-100 text-rose-800"
+                    : "bg-slate-100 text-slate-600";
+                return (
+                  <button
+                    key={ms.session_id}
+                    type="button"
+                    onClick={() => handleLoadHistorySession(ms.session_id)}
+                    className="flex items-center justify-between gap-3 rounded-xl border border-slate-200 bg-slate-50/50 p-3 text-left transition hover:border-indigo-300 hover:bg-white"
+                  >
+                    <div className="min-w-0 flex-1">
+                      <div className="truncate text-xs font-bold text-slate-900">
+                        [{ms.invite_code}] {ms.task_title}
+                      </div>
+                      <div className="mt-1 flex items-center gap-2 text-[11px] text-slate-500">
+                        <span>{ms.mode === "exam" ? "正式考核" : "训练模式"}</span>
+                        <span>·</span>
+                        <span className="font-mono font-bold text-slate-700">
+                          {ms.latest_score !== null && ms.latest_score !== undefined
+                            ? `${ms.latest_score} 分`
+                            : "进行中"}
+                        </span>
+                      </div>
+                    </div>
+                    <span className={`shrink-0 rounded-full px-2 py-0.5 text-[11px] font-bold ${verdictCls}`}>
+                      {verdictText}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          )}
+        </section>
+      </div>
+    );
+  }
+
+  // ==================== VIEW B: SINGLE-STAGE FOCUSED PAGE ====================
+  const stages = session.pipeline_stages || [];
+  const currentStageName = stages[activeStageIdx] || stages[0] || "";
+  const currentStageKind = getStageKind(currentStageName);
+  const currentStageWeight = session.weights?.[currentStageName] ?? 0;
+
+  const latestSub = session.latest_submission;
+  const review = latestSub?.agent_review || {};
+  const deliverables = session.stage_deliverables || {};
+  const currentDeliverable = deliverables[currentStageName];
+  const currentDefects = review.project_defects || [];
+  const personalGaps = review.personal_gaps || [];
+  const deliveryGate = session.latest_report?.delivery_gate || {};
+  const scoreDelta = session.latest_report?.score_delta;
+  const quickQuestions = QUICK_QUESTIONS_BY_LAB[session.lab_id] || [];
+  const hasInternChatted = (session.messages || []).some((m) => m.role === "intern");
+  const latestMentorHint = [...(session.messages || [])]
+    .reverse()
+    .find((m) => m.role === "mentor");
+
+  const getStageEarnedScore = (st, idx) => {
+    const isFinalQa = idx === stages.length - 1;
+    if (deliverables[st]?.score !== undefined) return deliverables[st].score;
+    if (isFinalQa && session.qa_evaluation?.understanding_score !== undefined) {
+      return session.qa_evaluation.understanding_score;
+    }
+    if (review.stage_scores?.[st] !== undefined) return review.stage_scores[st];
+    return null;
+  };
+
+  return (
+    <div className="mx-auto max-w-6xl space-y-4 pb-8">
+      {/* Compact Session Header */}
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-white px-4 py-3 shadow-sm">
+        <div className="flex flex-wrap items-center gap-2.5">
+          <button
+            type="button"
+            onClick={() => setViewMode("hub")}
+            className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-100"
+          >
+            <ArrowLeft className="h-3.5 w-3.5" />
+            任务大厅
+          </button>
+          <span className="rounded bg-indigo-50 px-2 py-0.5 text-xs font-bold text-indigo-700">
+            {session.state_label}
+          </span>
+          <h2 className="text-sm font-extrabold text-slate-900">{session.task_title}</h2>
+          <span
+            className={`rounded-full px-2 py-0.5 text-[11px] font-bold ${
+              session.mode === "exam"
+                ? "bg-rose-50 text-rose-700"
+                : "bg-emerald-50 text-emerald-700"
+            }`}
+          >
+            {session.mode === "exam" ? "企业考核闭卷" : "训练模式"}
+          </span>
+        </div>
+
+        <div className="flex items-center gap-2">
+          <span className="text-xs text-slate-500">
+            及格线 <strong className="text-slate-800">{session.pass_score}</strong> · 红线{" "}
+            <strong className="text-rose-700">{session.redlines?.join(" / ") || "无"}</strong>
+          </span>
+          {latestSub && (
+            <button
+              type="button"
+              onClick={() => setCertOpen(true)}
+              className="inline-flex items-center gap-1 rounded-lg bg-slate-900 px-3 py-1.5 text-xs font-bold text-white hover:bg-indigo-600"
+            >
+              <Award className="h-3.5 w-3.5 text-amber-300" />
+              能力凭证
+            </button>
+          )}
+        </div>
       </div>
 
-      {/* Enterprise Supervisor Final Verdict Banner */}
-      {session && (session.supervisor_decision === "approved" || session.supervisor_decision === "rejected") && (
+      {/* Enterprise Supervisor Verdict Banner */}
+      {(session.supervisor_decision === "approved" ||
+        session.supervisor_decision === "rejected") && (
         <div
           className={`flex flex-wrap items-center justify-between gap-3 rounded-2xl border px-4 py-3 text-sm shadow-sm ${
             session.supervisor_decision === "approved"
@@ -684,7 +855,7 @@ export default function InternWorkbench({
             <span>
               {session.supervisor_decision === "approved"
                 ? "🎉 企业主管终审通过 · 本项目已达到企业标准，准予交付客户 / 纳入转正评估"
-                : "⚠️ 企业主管终审退回 · 请按主管评语与右侧缺陷清单定向补强后重交"}
+                : "⚠️ 企业主管终审退回 · 请按主管评语与缺陷清单定向补强后重交"}
             </span>
           </div>
           {session.supervisor_note && (
@@ -695,202 +866,116 @@ export default function InternWorkbench({
         </div>
       )}
 
-      {/* 3-Column Workbench */}
-      {session && (
-        <div className="grid grid-cols-1 gap-4 xl:grid-cols-12">
-          {/* LEFT PANE: Task Brief + Code Editor + Real Isolated Runner */}
-          <div className="flex flex-col gap-3 xl:col-span-5">
+      {/* Horizontal Clickable Stage Stepper (Each Stage Has Its Own Page & Weight) */}
+      <div className="rounded-2xl border border-slate-200 bg-white p-3 shadow-sm">
+        <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:flex lg:items-stretch">
+          {stages.map((st, idx) => {
+            const isCurrent = idx === activeStageIdx;
+            const weight = session.weights?.[st] ?? 0;
+            const earned = getStageEarnedScore(st, idx);
+            return (
+              <button
+                key={st}
+                type="button"
+                onClick={() => setActiveStageIdx(idx)}
+                className={`flex flex-1 items-center justify-between gap-2 rounded-xl border px-3 py-2.5 text-left transition ${
+                  isCurrent
+                    ? "border-indigo-500 bg-indigo-50/80 ring-1 ring-indigo-500"
+                    : "border-slate-200 bg-slate-50/60 hover:border-indigo-200 hover:bg-white"
+                }`}
+              >
+                <div className="min-w-0">
+                  <div className="flex items-center gap-1.5 text-xs font-bold text-slate-900">
+                    <span
+                      className={`inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-[11px] ${
+                        isCurrent
+                          ? "bg-indigo-600 text-white"
+                          : earned !== null
+                          ? "bg-emerald-600 text-white"
+                          : "bg-slate-200 text-slate-600"
+                      }`}
+                    >
+                      {idx + 1}
+                    </span>
+                    <span className="truncate">{st}</span>
+                  </div>
+                  <div className="mt-0.5 pl-6 text-[11px] text-slate-500">
+                    权重 {weight}%
+                  </div>
+                </div>
+                <span
+                  className={`shrink-0 rounded-full px-2 py-0.5 font-mono text-[11px] font-bold ${
+                    earned !== null
+                      ? earned >= 75
+                        ? "bg-emerald-100 text-emerald-800"
+                        : "bg-amber-100 text-amber-800"
+                      : "bg-white text-slate-400"
+                  }`}
+                >
+                  {earned !== null ? `${earned}分` : "待完成"}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
+      {/* ==================== FOCUSED PAGE 1: NON-CODING DELIVERABLE STAGE ==================== */}
+      {currentStageKind === "deliverable" && (
+        <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
+          {/* Left: Raw Context + Optional PM Clarification */}
+          <div className="space-y-4 lg:col-span-5">
             <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
-              <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center justify-between">
                 <h3 className="flex items-center gap-1.5 text-sm font-bold text-slate-900">
                   <Flame className="h-4 w-4 text-amber-500" />
-                  工单需求与线上告警日志
+                  原始需求与现场素材
                 </h3>
-                <span className="text-xs font-medium text-slate-500">
-                  及格线 {session.pass_score} 分 · 红线 {session.redlines?.join("/") || "无"}
-                </span>
+                <span className="text-xs text-slate-400">待整理转化为工程规范</span>
               </div>
-              <p className="mt-2 text-xs leading-relaxed text-slate-700">
+              <p className="mt-2.5 text-xs leading-relaxed text-slate-700">
                 {renderInlineCode(session.brief)}
               </p>
-              <pre className="mt-2 max-h-28 overflow-y-auto rounded-lg bg-slate-900 p-3 font-mono text-xs leading-relaxed text-amber-300">
+              <pre className="mt-3 max-h-44 overflow-auto whitespace-pre-wrap rounded-xl bg-slate-900 p-3 font-mono text-xs leading-relaxed text-amber-300">
                 {session.incident_logs}
               </pre>
             </div>
 
-            <div className="flex flex-1 flex-col rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
-              <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
-                <div className="flex items-center gap-2">
-                  <Code2 className="h-4 w-4 text-indigo-600" />
-                  <span className="text-sm font-bold text-slate-900">
-                    候选代码工作区 (
-                    <code className="rounded bg-slate-100 px-1.5 py-0.5 font-mono text-xs text-indigo-700">
-                      candidate.py
-                    </code>
-                    )
-                  </span>
-                  <span className="text-[11px] font-normal text-slate-400">
-                    长行可横向滚动
-                  </span>
-                  {pasteCount > 0 && (
-                    <span className="rounded bg-amber-100 px-2 py-0.5 text-xs font-semibold text-amber-800">
-                      粘贴监测：{pasteCount} 次
-                    </span>
-                  )}
+            {currentStageName.includes("遗留") && (
+              <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
+                <div className="mb-2 flex items-center justify-between text-xs font-bold text-slate-800">
+                  <span>只读遗留源码参考（{`candidate.py`}）</span>
+                  <span className="font-normal text-slate-400">支持横向滚动</span>
                 </div>
-                <div className="flex items-center gap-1.5">
-                  <button
-                    onClick={() => setCode(session.starter_code || "")}
-                    className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50"
-                  >
-                    <RotateCcw className="h-3.5 w-3.5" />
-                    恢复初版
-                  </button>
-                  {session.mode === "training" && session.reference_code && (
-                    <button
-                      onClick={() => setCode(session.reference_code)}
-                      title="仅训练模式用于快速体验或比对标准修复范式"
-                      className="rounded-lg border border-indigo-200 bg-indigo-50 px-2.5 py-1 text-xs font-semibold text-indigo-700 hover:bg-indigo-100"
-                    >
-                      填入参考修复(训练态)
-                    </button>
-                  )}
-                </div>
+                <pre className="max-h-48 overflow-auto whitespace-pre rounded-xl bg-slate-950 p-3 font-mono text-xs text-slate-200">
+                  {session.starter_code}
+                </pre>
               </div>
+            )}
 
-              {/* Scroll-synced Line-Numbered Code Editor (wrap="off" + exact matching line-height/padding) */}
-              <div className="flex h-80 overflow-hidden rounded-xl border border-slate-300 bg-slate-950 font-mono text-[13px]">
-                <div
-                  ref={gutterRef}
-                  className="select-none overflow-hidden border-r border-slate-800 bg-slate-900 px-2.5 py-3 text-right leading-6 text-slate-500"
-                >
-                  {lineNumbers.map((ln) => (
-                    <div key={ln} className="h-6 leading-6">
-                      {ln}
-                    </div>
-                  ))}
-                </div>
-                <textarea
-                  value={code}
-                  wrap="off"
-                  onChange={(e) => setCode(e.target.value)}
-                  onScroll={(e) => {
-                    if (gutterRef.current) {
-                      gutterRef.current.scrollTop = e.target.scrollTop;
-                    }
-                  }}
-                  onPaste={() => setPasteCount((c) => c + 1)}
-                  spellCheck={false}
-                  className="w-full resize-none overflow-auto whitespace-pre bg-transparent p-3 leading-6 text-slate-100 focus:outline-none"
-                />
-              </div>
-
-              <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
-                <span className="text-xs text-slate-500">
-                  {session.isolation_label}
-                </span>
-                <button
-                  onClick={handleSubmitCode}
-                  disabled={loadingSubmit}
-                  className="inline-flex shrink-0 items-center gap-1.5 rounded-xl bg-indigo-600 px-4 py-2.5 text-sm font-bold text-white shadow-sm hover:bg-indigo-700 disabled:opacity-60"
-                >
-                  <Play className="h-4 w-4" />
-                  {loadingSubmit
-                    ? `多智能体评审中（已耗时 ${elapsedSubmitSec}s）...`
-                    : "一键提交验证与评审"}
-                </button>
-              </div>
-
-              {loadingSubmit && (
-                <div className="mt-2.5 rounded-xl border border-indigo-200 bg-indigo-50/80 px-3 py-2 text-xs leading-relaxed text-indigo-900">
-                  正在依次执行：<strong>0 词元前置门禁</strong> →{" "}
-                  <strong>隔离沙盒压测</strong> → <strong>3 位专员 Agent 并行取证</strong> →{" "}
-                  <strong>总审仲裁汇总</strong>（真实推理约需 15–30 秒，已耗时 {elapsedSubmitSec}s）
-                </div>
-              )}
-
-              {/* Real Test Output Panel */}
-              {latestSub && (
-                <div
-                  className={`mt-3 rounded-xl border p-3 text-xs ${
-                    latestSub.sandbox_passed
-                      ? "border-emerald-200 bg-emerald-50"
-                      : "border-rose-200 bg-rose-50"
-                  }`}
-                >
-                  <div className="flex items-center justify-between font-bold">
-                    <span
-                      className={
-                        latestSub.sandbox_passed ? "text-emerald-800" : "text-rose-800"
-                      }
-                    >
-                      第 {latestSub.round_no} 轮隔离测试实测结果
-                    </span>
-                    <span className="font-mono text-xs text-slate-600">
-                      耗时 {latestSub.sandbox_output?.elapsed_ms ?? 0}ms
-                    </span>
-                  </div>
-                  <p className="mt-1 font-mono text-xs leading-relaxed text-slate-800">
-                    {latestSub.sandbox_output?.stdout}
-                  </p>
-                </div>
-              )}
-            </div>
-          </div>
-
-          {/* CENTER PANE: Multi-Agent Dialogue + Hints + Anti-Copypaste Targeted Q&A */}
-          <div className="flex flex-col gap-3 xl:col-span-4">
-            <div className="flex flex-1 flex-col rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
-              <div className="mb-3 flex items-center justify-between">
-                <h3 className="flex items-center gap-1.5 text-sm font-bold text-slate-900">
+            {/* Compact PM Clarification Box */}
+            <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
+              <div className="mb-2 flex items-center justify-between">
+                <h3 className="flex items-center gap-1.5 text-xs font-bold text-slate-900">
                   <Bot className="h-4 w-4 text-indigo-600" />
-                  多智能体协同对话区
+                  产品经理沟通记录（边界不确定时可提问）
                 </h3>
-                {session.mode === "training" ? (
-                  <div className="flex items-center gap-1.5">
-                    {[1, 2, 3].map((lv) => (
-                      <button
-                        key={lv}
-                        onClick={() => handleHint(lv)}
-                        disabled={loadingHint}
-                        className="inline-flex items-center gap-1 rounded-md border border-indigo-200 bg-indigo-50 px-2.5 py-1 text-xs font-semibold text-indigo-700 hover:bg-indigo-100"
-                      >
-                        <HelpCircle className="h-3.5 w-3.5" />
-                        Lv{lv}
-                      </button>
-                    ))}
-                  </div>
-                ) : (
-                  <span className="inline-flex items-center gap-1 text-xs font-medium text-rose-600">
-                    <Lock className="h-3.5 w-3.5" /> 考核闭卷禁止提示
-                  </span>
-                )}
               </div>
 
-              <div className="max-h-72 flex-1 space-y-2.5 overflow-y-auto pr-1">
+              <div className="max-h-52 space-y-2 overflow-y-auto pr-1">
                 {(session.messages || []).map((m, idx) => {
                   const isIntern = m.role === "intern";
-                  const isIncident = m.role === "incident";
                   return (
                     <div
                       key={idx}
-                      className={`rounded-xl border p-3 text-xs leading-relaxed ${
+                      className={`rounded-xl border p-2.5 text-xs leading-relaxed ${
                         isIntern
                           ? "ml-6 border-indigo-200 bg-indigo-50/70 text-slate-800"
-                          : isIncident
-                          ? "border-amber-300 bg-amber-50 text-amber-950"
                           : "mr-4 border-slate-200 bg-slate-50 text-slate-800"
                       }`}
                     >
-                      <div className="mb-1 flex items-center gap-1.5 text-xs font-bold">
-                        {isIntern ? (
-                          <User className="h-3.5 w-3.5 text-indigo-600" />
-                        ) : isIncident ? (
-                          <AlertTriangle className="h-3.5 w-3.5 text-amber-600" />
-                        ) : (
-                          <Bot className="h-3.5 w-3.5 text-slate-600" />
-                        )}
-                        <span>{m.speaker}</span>
+                      <div className="mb-0.5 text-[11px] font-bold text-slate-700">
+                        {m.speaker}
                       </div>
                       <div className="whitespace-pre-wrap">{renderInlineCode(m.content)}</div>
                     </div>
@@ -899,387 +984,133 @@ export default function InternWorkbench({
                 <div ref={chatEndRef} />
               </div>
 
-              {/* Quick-question chips before intern sends first message */}
-              {!hasInternChatted && (
-                <div className="mt-3 rounded-xl border border-slate-200 bg-slate-50/80 p-2.5">
-                  <div className="mb-1.5 text-xs font-semibold text-slate-600">
-                    推荐首轮追问（点击直接发送澄清边界）：
-                  </div>
-                  <div className="flex flex-wrap gap-1.5">
-                    {quickQuestions.map((q) => (
-                      <button
-                        key={q}
-                        type="button"
-                        disabled={loadingChat}
-                        onClick={() => sendChatMessage(q)}
-                        className="rounded-lg border border-indigo-200 bg-white px-2.5 py-1 text-xs font-medium text-indigo-700 hover:bg-indigo-50 disabled:opacity-50"
-                      >
-                        {q}
-                      </button>
-                    ))}
-                  </div>
+              {!hasInternChatted && quickQuestions.length > 0 && (
+                <div className="mt-2.5 flex flex-wrap gap-1.5">
+                  {quickQuestions.map((q) => (
+                    <button
+                      key={q}
+                      type="button"
+                      disabled={loadingChat}
+                      onClick={() => sendChatMessage(q)}
+                      className="rounded-lg border border-indigo-200 bg-indigo-50/50 px-2 py-1 text-[11px] font-medium text-indigo-700 hover:bg-indigo-100"
+                    >
+                      {q}
+                    </button>
+                  ))}
                 </div>
               )}
 
-              <form onSubmit={handleSendChat} className="mt-3 flex gap-2">
+              <form onSubmit={handleSendChat} className="mt-2.5 flex gap-2">
                 <input
                   type="text"
                   value={chatInput}
                   onChange={(e) => setChatInput(e.target.value)}
-                  placeholder="向产品经理澄清需求边界或同步排障思路..."
-                  className="flex-1 rounded-xl border border-slate-300 px-3 py-2 text-xs focus:border-indigo-500 focus:outline-none"
+                  placeholder="追问具体指标、边界条件或异常策略..."
+                  className="flex-1 rounded-xl border border-slate-300 px-3 py-1.5 text-xs focus:border-indigo-500 focus:outline-none"
                 />
                 <button
                   type="submit"
                   disabled={loadingChat}
-                  className="inline-flex items-center gap-1 rounded-xl bg-slate-900 px-3.5 py-2 text-xs font-semibold text-white hover:bg-slate-800 disabled:opacity-50"
+                  className="inline-flex items-center gap-1 rounded-xl bg-slate-900 px-3 py-1.5 text-xs font-semibold text-white hover:bg-slate-800 disabled:opacity-50"
                 >
                   <Send className="h-3.5 w-3.5" />
-                  发送
+                  提问
                 </button>
               </form>
             </div>
-
-            {/* Anti-Copypaste Targeted Q&A Card */}
-            <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
-              <div className="flex items-center justify-between">
-                <h3 className="flex items-center gap-1.5 text-sm font-bold text-slate-900">
-                  <ShieldCheck className="h-4 w-4 text-emerald-600" />
-                  防 AI 代写靶向追问核验
-                </h3>
-                {qaStarted && (
-                  <span
-                    className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 font-mono text-xs font-bold ${
-                      qaSecondsLeft <= 20
-                        ? "bg-rose-100 text-rose-700"
-                        : "bg-indigo-100 text-indigo-700"
-                    }`}
-                  >
-                    <Clock className="h-3.5 w-3.5" />
-                    {qaSecondsLeft}s
-                  </span>
-                )}
-              </div>
-
-              {!qaStarted && !session.qa_evaluation?.understanding_score && (
-                <div className="mt-2 space-y-2.5 text-xs text-slate-600">
-                  <p className="leading-relaxed">
-                    代码通过隔离压测后，系统将提取你修改的真实代码行号生成 2 道限时追问，核验真实工程掌控力。
-                  </p>
-                  <button
-                    onClick={handleGenerateQA}
-                    disabled={loadingQA || !latestSub?.sandbox_passed}
-                    className="w-full rounded-xl bg-emerald-600 px-3 py-2.5 text-xs font-bold text-white hover:bg-emerald-700 disabled:cursor-not-allowed disabled:bg-slate-200 disabled:text-slate-500"
-                  >
-                    {loadingQA
-                      ? `Reasoner 正在生成行号绑定追问（约 10–20 秒，已耗时 ${elapsedQASec}s）...`
-                      : latestSub?.sandbox_passed
-                      ? "进入靶向追问（生成 2 题 · 限时 90 秒/题）"
-                      : "需先通过上方隔离压测，方可解锁靶向追问"}
-                  </button>
-                </div>
-              )}
-
-              {qaStarted && qaQuestions[qaActiveIdx] && (
-                <div className="mt-3 space-y-2.5 text-xs">
-                  <div className="rounded-lg border border-indigo-200 bg-indigo-50/70 p-3">
-                    <div className="mb-1 flex items-center justify-between text-xs font-bold text-indigo-800">
-                      <span>
-                        追问 {qaActiveIdx + 1} / {qaQuestions.length} · 绑定行号{" "}
-                        {qaQuestions[qaActiveIdx].line_ref}
-                      </span>
-                      {qaTimedOutMap[qaQuestions[qaActiveIdx].id] && (
-                        <span className="text-rose-600">已超时（仍可补交记录）</span>
-                      )}
-                    </div>
-                    <p className="font-medium leading-relaxed text-slate-900">
-                      {renderInlineCode(qaQuestions[qaActiveIdx].question)}
-                    </p>
-                  </div>
-
-                  <textarea
-                    rows={3}
-                    value={qaAnswers[qaQuestions[qaActiveIdx].id] || ""}
-                    onChange={(e) =>
-                      setQaAnswers((prev) => ({
-                        ...prev,
-                        [qaQuestions[qaActiveIdx].id]: e.target.value,
-                      }))
-                    }
-                    onPaste={() => setPasteCount((c) => c + 1)}
-                    placeholder="请用你自己的工程语言解释原理与边界取舍（考核态会记录粘贴动作）..."
-                    className="w-full rounded-xl border border-slate-300 p-2.5 text-xs focus:border-indigo-500 focus:outline-none"
-                  />
-
-                  <button
-                    onClick={handleNextOrSubmitQA}
-                    disabled={loadingQA}
-                    className="w-full rounded-xl bg-slate-900 px-3 py-2.5 text-xs font-bold text-white hover:bg-slate-800"
-                  >
-                    {loadingQA
-                      ? `正在评估理解度与生成凭证（已耗时 ${elapsedQASec}s）...`
-                      : qaActiveIdx < qaQuestions.length - 1
-                      ? "下一题 →"
-                      : "提交终审答辩并生成能力凭证"}
-                  </button>
-                </div>
-              )}
-
-              {session.qa_evaluation?.understanding_score !== undefined && !qaStarted && (
-                <div className="mt-2.5 rounded-xl border border-emerald-200 bg-emerald-50/70 p-3 text-xs">
-                  <div className="flex items-center justify-between font-bold text-emerald-900">
-                    <span>原理核验评级：{session.qa_evaluation.verdict}</span>
-                    <span>{session.qa_evaluation.understanding_score} 分</span>
-                  </div>
-                  <p className="mt-1 leading-relaxed text-slate-700">
-                    {renderInlineCode(session.qa_evaluation.feedback)}
-                  </p>
-                </div>
-              )}
-            </div>
           </div>
 
-          {/* RIGHT PANE: Dual-Dimension Diagnosis + Glass-Box Telemetry */}
-          <div className="flex flex-col gap-3 xl:col-span-3">
-            {/* Dual-Dimension Diagnosis */}
-            <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
-              <div className="flex items-center justify-between">
-                <h3 className="flex items-center gap-1.5 text-sm font-bold text-slate-900">
-                  <Activity className="h-4 w-4 text-indigo-600" />
-                  双维透明体检单
-                </h3>
-                {latestSub && (
+          {/* Right: Focused Deliverable Editor + Grading Feedback */}
+          <div className="flex flex-col gap-4 lg:col-span-7">
+            <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <FileText className="h-4 w-4 text-indigo-600" />
+                  <h3 className="text-sm font-extrabold text-slate-900">
+                    {currentStageName} · 规范化工程交付物
+                  </h3>
+                  <span className="rounded-full bg-indigo-50 px-2.5 py-0.5 text-xs font-bold text-indigo-700">
+                    占总分权重 {currentStageWeight}%
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() =>
+                    setDeliverableText(getDeliverableTemplate(session.lab_id, currentStageName))
+                  }
+                  className="rounded-lg border border-indigo-200 bg-indigo-50 px-2.5 py-1 text-xs font-semibold text-indigo-700 hover:bg-indigo-100"
+                >
+                  填入规范模板
+                </button>
+              </div>
+
+              <p className="mt-2 text-xs leading-relaxed text-slate-600">
+                请将左侧口语化的客户要求、报警日志或梳理结果整理为清晰、无歧义、分条表述的规范化工程文本；提交后系统会按契约完整性独立评分并计入总分权重。
+              </p>
+
+              <textarea
+                rows={12}
+                value={deliverableText}
+                onChange={(e) => setDeliverableText(e.target.value)}
+                placeholder="在这里编写规范化的工程交付文本（支持分条编号说明目标、契约参数、边界条件与异常返回）..."
+                className="mt-3 w-full rounded-xl border border-slate-300 bg-slate-50/40 p-3.5 text-xs leading-relaxed text-slate-900 focus:border-indigo-500 focus:bg-white focus:outline-none"
+              />
+
+              <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
+                <button
+                  type="button"
+                  onClick={() => handleSubmitDeliverable(currentStageName)}
+                  disabled={loadingDeliverable}
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-indigo-600 px-4 py-2.5 text-xs font-bold text-white shadow-sm hover:bg-indigo-700 disabled:opacity-60"
+                >
+                  <CheckCircle2 className="h-4 w-4" />
+                  {loadingDeliverable
+                    ? `正在评估本阶段交付物（已耗时 ${elapsedDeliverableSec}s）...`
+                    : "提交本阶段交付物并评分"}
+                </button>
+
+                {activeStageIdx < stages.length - 1 && (
                   <button
-                    onClick={() => setCertOpen(true)}
-                    className="inline-flex items-center gap-1 rounded-lg bg-indigo-50 px-2.5 py-1 text-xs font-bold text-indigo-700 hover:bg-indigo-100"
+                    type="button"
+                    onClick={() => setActiveStageIdx((i) => Math.min(stages.length - 1, i + 1))}
+                    className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-4 py-2 text-xs font-bold text-slate-700 hover:bg-slate-50"
                   >
-                    <Award className="h-3.5 w-3.5" />
-                    雷达凭证
+                    进入下一阶段：{stages[activeStageIdx + 1]}
+                    <ArrowRight className="h-3.5 w-3.5" />
                   </button>
                 )}
               </div>
 
-              {/* Score & Delivery Gate */}
-              <div className="mt-3 rounded-xl border border-slate-200 bg-slate-50 p-3">
-                <div className="flex items-baseline justify-between">
-                  <div>
-                    <div className="text-xs text-slate-500">加权综合得分</div>
-                    <div className="text-2xl font-extrabold text-slate-900">
-                      {session.latest_score ?? "--"}
-                      <span className="ml-0.5 text-xs font-normal text-slate-500">分</span>
-                    </div>
-                  </div>
-                  {scoreDelta.has_previous && (
-                    <span
-                      className={`rounded-full px-2.5 py-0.5 text-xs font-bold ${
-                        scoreDelta.score_delta >= 0
-                          ? "bg-emerald-100 text-emerald-800"
-                          : "bg-rose-100 text-rose-800"
-                      }`}
-                    >
-                      {scoreDelta.prev_score} → {scoreDelta.curr_score} (
-                      {scoreDelta.score_delta >= 0 ? "+" : ""}
-                      {scoreDelta.score_delta})
+              {/* Graded Result Card for This Stage */}
+              {currentDeliverable && (
+                <div className="mt-4 rounded-xl border border-emerald-200 bg-emerald-50/60 p-4 text-xs">
+                  <div className="flex items-center justify-between">
+                    <span className="font-bold text-emerald-900">
+                      本阶段已评分（权重 {currentStageWeight}% 已计入总分）
                     </span>
-                  )}
-                </div>
-
-                {gate.status_label && (
-                  <div
-                    className={`mt-2 flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-bold ${
-                      gate.delivery_ready
-                        ? "bg-emerald-100 text-emerald-900"
-                        : "bg-rose-100 text-rose-900"
-                    }`}
-                  >
-                    {gate.delivery_ready ? (
-                      <CheckCircle2 className="h-4 w-4 shrink-0" />
-                    ) : (
-                      <ShieldAlert className="h-4 w-4 shrink-0" />
-                    )}
-                    <span>{gate.status_label}</span>
-                  </div>
-                )}
-              </div>
-
-              {/* Before first submission: clear 3-step onboarding checklist */}
-              {!latestSub ? (
-                <div className="mt-3 space-y-2 rounded-xl border border-indigo-100 bg-indigo-50/50 p-3 text-xs text-slate-700">
-                  <div className="font-bold text-indigo-900">实训操作三步走：</div>
-                  <div className="leading-relaxed">① 左侧查看报警日志，或在中间向产品经理点击推荐问题澄清边界</div>
-                  <div className="leading-relaxed">② 修改代码后点击「一键提交验证与评审」跑真实隔离压测</div>
-                  <div className="leading-relaxed">③ 压测全绿后完成 2 题限时靶向追问，生成可信能力凭证</div>
-                </div>
-              ) : (
-                <>
-                  {/* Project Code Defects */}
-                  <div className="mt-3">
-                    <div className="mb-1.5 text-xs font-bold text-slate-700">
-                      1. 项目代码缺点（精确到行号）
-                    </div>
-                    {currentDefects.length === 0 ? (
-                      <p className="rounded-lg bg-slate-50 p-2.5 text-xs text-slate-500">
-                        本轮未检出显著代码缺陷。
-                      </p>
-                    ) : (
-                      <div className="max-h-48 space-y-2 overflow-y-auto pr-1">
-                        {currentDefects.map((d, idx) => (
-                          <div
-                            key={idx}
-                            className={`rounded-lg border p-2.5 text-xs ${
-                              d.severity === "redline"
-                                ? "border-rose-200 bg-rose-50/70"
-                                : d.severity === "warning"
-                                ? "border-amber-200 bg-amber-50/70"
-                                : "border-slate-200 bg-slate-50"
-                            }`}
-                          >
-                            <div className="flex items-center gap-1.5 font-bold text-slate-900">
-                              <span className="rounded bg-white px-1.5 py-0.5 font-mono text-xs shadow-sm">
-                                L{String(d.line || 1).padStart(3, "0")}
-                              </span>
-                              <span
-                                className={
-                                  d.severity === "redline"
-                                    ? "text-rose-700"
-                                    : d.severity === "warning"
-                                    ? "text-amber-800"
-                                    : "text-indigo-700"
-                                }
-                              >
-                                [{d.rule_code}]
-                              </span>
-                              <span className="truncate">{d.title}</span>
-                            </div>
-                            <p className="mt-1 text-xs leading-relaxed text-slate-700">
-                              {renderInlineCode(d.plain_explanation)}
-                            </p>
-                          </div>
-                        ))}
-                      </div>
-                    )}
-                  </div>
-
-                  {/* Personal Capability Gaps */}
-                  <div className="mt-3">
-                    <div className="mb-1.5 text-xs font-bold text-slate-700">
-                      2. 个人能力不足（思维/流程）
-                    </div>
-                    {personalGaps.length === 0 ? (
-                      <p className="rounded-lg bg-slate-50 p-2.5 text-xs text-slate-500">
-                        整体工程思路清晰。
-                      </p>
-                    ) : (
-                      <ul className="space-y-1.5">
-                        {personalGaps.map((g, idx) => (
-                          <li
-                            key={idx}
-                            className="rounded-lg border border-amber-200 bg-amber-50/50 px-2.5 py-2 text-xs leading-relaxed text-amber-950"
-                          >
-                            • {renderInlineCode(g)}
-                          </li>
-                        ))}
-                      </ul>
-                    )}
-                  </div>
-                </>
-              )}
-            </div>
-
-            {/* Glass-Box Telemetry Card */}
-            <div className="rounded-2xl border border-slate-200 bg-slate-900 p-4 text-slate-100 shadow-sm">
-              <div className="flex items-center justify-between">
-                <h3 className="flex items-center gap-1.5 text-xs font-bold text-indigo-300">
-                  <Cpu className="h-4 w-4" />
-                  玻璃盒多智能体与词元观测台
-                </h3>
-                <span className="rounded bg-slate-800 px-2 py-0.5 font-mono text-xs text-emerald-400">
-                  Prefix Cache
-                </span>
-              </div>
-
-              <div className="mt-3 grid grid-cols-2 gap-2 text-xs">
-                <div className="rounded-lg bg-slate-800/80 p-2.5">
-                  <div className="text-xs text-slate-400">本轮缓存命中</div>
-                  <div className="font-mono text-sm font-bold text-emerald-400">
-                    {telemetry.latest_call?.cache_hit_tokens ?? 0} Tok
-                  </div>
-                </div>
-                <div className="rounded-lg bg-slate-800/80 p-2.5">
-                  <div className="text-xs text-slate-400">累计缓存命中率</div>
-                  <div className="font-mono text-sm font-bold text-indigo-300">
-                    {Math.round((telemetry.cumulative_cache_hit_rate || 0) * 100)}%
-                  </div>
-                </div>
-                <div className="rounded-lg bg-slate-800/80 p-2.5">
-                  <div className="text-xs text-slate-400">0 词元门禁拦截省下</div>
-                  <div className="font-mono text-sm font-bold text-amber-300">
-                    {telemetry.saved_gate_tokens || 0} Tok
-                  </div>
-                </div>
-                <div className="rounded-lg bg-slate-800/80 p-2.5">
-                  <div className="text-xs text-slate-400">本次会话实付成本</div>
-                  <div className="font-mono text-sm font-bold text-white">
-                    ¥{(telemetry.total_cost_cny || 0).toFixed(4)}
-                  </div>
-                </div>
-              </div>
-
-              <div className="mt-2.5 rounded-lg bg-slate-800/60 px-3 py-2 text-xs text-slate-300">
-                <div>
-                  最近调用：
-                  <span className="font-semibold text-white">
-                    {telemetry.latest_call?.agent_name || "待唤醒"}
-                  </span>
-                </div>
-                <div className="mt-0.5 font-mono text-xs text-slate-400">
-                  路由模型：{telemetry.latest_call?.model || "local-ready"} · 总计{" "}
-                  {telemetry.total_tokens || 0} Tokens
-                </div>
-              </div>
-
-              {/* Multi-Agent Parallel Collaboration & Tool-Call Trace */}
-              {(review.agent_trace || []).length > 0 && (
-                <div className="mt-3 space-y-2 border-t border-slate-800 pt-3">
-                  <div className="flex items-center justify-between text-xs font-bold text-indigo-300">
-                    <span>多智能体并行协同与工具调用轨迹</span>
-                    <span className="font-mono text-slate-400">
-                      {review.agent_trace.length} Agents
+                    <span className="text-lg font-extrabold text-emerald-800">
+                      {currentDeliverable.score} / 100 分
                     </span>
                   </div>
-                  {review.arbitration_summary && (
-                    <div className="rounded-lg border border-indigo-500/30 bg-indigo-950/50 px-2.5 py-2 text-xs leading-relaxed text-indigo-200">
-                      ⚖️ {review.arbitration_summary}
+                  <p className="mt-1.5 leading-relaxed text-slate-700">
+                    {renderInlineCode(currentDeliverable.summary)}
+                  </p>
+                  {(currentDeliverable.strengths || []).length > 0 && (
+                    <div className="mt-2 space-y-1 text-emerald-900">
+                      <div className="font-semibold">亮点：</div>
+                      {currentDeliverable.strengths.map((s, i) => (
+                        <div key={i}>• {renderInlineCode(s)}</div>
+                      ))}
                     </div>
                   )}
-                  <div className="max-h-56 space-y-1.5 overflow-y-auto pr-1">
-                    {review.agent_trace.map((ag, idx) => (
-                      <div
-                        key={idx}
-                        className="rounded-lg border border-slate-800 bg-slate-800/70 p-2 text-xs"
-                      >
-                        <div className="flex items-center justify-between gap-1">
-                          <span className="font-bold text-white">
-                            {ag.role_badge} · {ag.agent_name}
-                          </span>
-                          <span className="font-mono text-slate-400">{ag.latency_ms}ms</span>
-                        </div>
-                        <div className="mt-1 flex flex-wrap gap-1">
-                          {(ag.tools_called || []).map((tc, tIdx) => (
-                            <span
-                              key={tIdx}
-                              className="rounded bg-slate-900 px-1.5 py-0.5 font-mono text-[11px] text-emerald-300"
-                            >
-                              🔧 {tc.tool}()
-                            </span>
-                          ))}
-                        </div>
-                        <div className="mt-1 text-xs leading-snug text-slate-300">
-                          {ag.conclusion}
-                        </div>
-                      </div>
-                    ))}
-                  </div>
+                  {(currentDeliverable.improvements || []).length > 0 && (
+                    <div className="mt-2 space-y-1 text-amber-900">
+                      <div className="font-semibold">可继续完善：</div>
+                      {currentDeliverable.improvements.map((imp, i) => (
+                        <div key={i}>• {renderInlineCode(imp)}</div>
+                      ))}
+                    </div>
+                  )}
                 </div>
               )}
             </div>
@@ -1287,7 +1118,481 @@ export default function InternWorkbench({
         </div>
       )}
 
-      <CertificateModal open={certOpen} onClose={() => setCertOpen(false)} data={certData} />
+      {/* ==================== FOCUSED PAGE 2: CODING WORKSPACE ==================== */}
+      {currentStageKind === "coding" && (
+        <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+          <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <Code2 className="h-4 w-4 text-indigo-600" />
+              <h3 className="text-sm font-extrabold text-slate-900">
+                {currentStageName} · 候选代码工作区 (
+                <code className="rounded bg-slate-100 px-1.5 py-0.5 font-mono text-xs text-indigo-700">
+                  candidate.py
+                </code>
+                )
+              </h3>
+              <span className="rounded-full bg-indigo-50 px-2.5 py-0.5 text-xs font-bold text-indigo-700">
+                权重 {currentStageWeight}%
+              </span>
+              <span className="text-[11px] text-slate-400">长行可横向滚动</span>
+              {pasteCount > 0 && (
+                <span className="rounded bg-amber-100 px-2 py-0.5 text-xs font-semibold text-amber-800">
+                  粘贴监测：{pasteCount} 次
+                </span>
+              )}
+            </div>
+
+            <div className="flex flex-wrap items-center gap-1.5">
+              {session.mode === "training" ? (
+                [1, 2, 3].map((lv) => (
+                  <button
+                    key={lv}
+                    type="button"
+                    onClick={() => handleHint(lv)}
+                    disabled={loadingHint}
+                    className="inline-flex items-center gap-1 rounded-lg border border-indigo-200 bg-indigo-50 px-2.5 py-1 text-xs font-semibold text-indigo-700 hover:bg-indigo-100"
+                  >
+                    <HelpCircle className="h-3.5 w-3.5" />
+                    提示 Lv{lv}
+                  </button>
+                ))
+              ) : (
+                <span className="inline-flex items-center gap-1 rounded-lg bg-rose-50 px-2.5 py-1 text-xs font-medium text-rose-700">
+                  <Lock className="h-3.5 w-3.5" /> 考核闭卷锁提示
+                </span>
+              )}
+              <button
+                type="button"
+                onClick={() => setCode(session.starter_code || "")}
+                className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50"
+              >
+                <RotateCcw className="h-3.5 w-3.5" />
+                恢复初版
+              </button>
+              {session.mode === "training" && session.reference_code && (
+                <button
+                  type="button"
+                  onClick={() => setCode(session.reference_code)}
+                  className="rounded-lg border border-indigo-200 bg-indigo-50 px-2.5 py-1 text-xs font-semibold text-indigo-700 hover:bg-indigo-100"
+                >
+                  填入参考修复(训练态)
+                </button>
+              )}
+            </div>
+          </div>
+
+          {latestMentorHint && (
+            <div className="mb-3 rounded-xl border border-indigo-200 bg-indigo-50/60 px-3.5 py-2.5 text-xs leading-relaxed text-indigo-950">
+              <strong className="mr-1.5">{latestMentorHint.speaker}：</strong>
+              {renderInlineCode(latestMentorHint.content)}
+            </div>
+          )}
+
+          {/* Scroll-synced Line-Numbered Code Editor */}
+          <div className="flex h-[440px] overflow-hidden rounded-xl border border-slate-300 bg-slate-950 font-mono text-[13px]">
+            <div
+              ref={gutterRef}
+              className="select-none overflow-hidden border-r border-slate-800 bg-slate-900 px-3 py-3 text-right leading-6 text-slate-500"
+            >
+              {lineNumbers.map((ln) => (
+                <div key={ln} className="h-6 leading-6">
+                  {ln}
+                </div>
+              ))}
+            </div>
+            <textarea
+              value={code}
+              wrap="off"
+              onChange={(e) => setCode(e.target.value)}
+              onScroll={(e) => {
+                if (gutterRef.current) {
+                  gutterRef.current.scrollTop = e.target.scrollTop;
+                }
+              }}
+              onPaste={() => setPasteCount((c) => c + 1)}
+              spellCheck={false}
+              className="w-full resize-none overflow-auto whitespace-pre bg-transparent p-3 leading-6 text-slate-100 focus:outline-none"
+            />
+          </div>
+
+          <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
+            <span className="text-xs text-slate-500">{session.isolation_label}</span>
+            <button
+              type="button"
+              onClick={handleSubmitCode}
+              disabled={loadingSubmit}
+              className="inline-flex shrink-0 items-center gap-1.5 rounded-xl bg-indigo-600 px-5 py-2.5 text-sm font-bold text-white shadow-sm hover:bg-indigo-700 disabled:opacity-60"
+            >
+              <Play className="h-4 w-4" />
+              {loadingSubmit
+                ? `多智能体评审中（已耗时 ${elapsedSubmitSec}s）...`
+                : "一键提交验证并进入压测报告 →"}
+            </button>
+          </div>
+
+          {loadingSubmit && (
+            <div className="mt-3 rounded-xl border border-indigo-200 bg-indigo-50/80 px-3.5 py-2.5 text-xs leading-relaxed text-indigo-900">
+              正在依次执行：<strong>0 词元前置门禁</strong> →{" "}
+              <strong>隔离沙盒压测</strong> → <strong>3 位专员 Agent 并行取证</strong> →{" "}
+              <strong>总审仲裁汇总</strong>（真实推理约需 15–30 秒，已耗时 {elapsedSubmitSec}s）
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* ==================== FOCUSED PAGE 3: ISOLATED TEST & REVIEW REPORT ==================== */}
+      {currentStageKind === "testing" && (
+        <div className="space-y-4">
+          {!latestSub ? (
+            <div className="rounded-2xl border border-dashed border-slate-300 bg-white p-10 text-center">
+              <p className="text-sm font-semibold text-slate-700">
+                尚未提交代码运行隔离压测。请先在编码阶段编辑代码并点击提交。
+              </p>
+              <button
+                type="button"
+                onClick={() => {
+                  const codeIdx = stages.findIndex((s) => getStageKind(s) === "coding");
+                  if (codeIdx >= 0) setActiveStageIdx(codeIdx);
+                }}
+                className="mt-4 inline-flex items-center gap-1.5 rounded-xl bg-indigo-600 px-4 py-2 text-xs font-bold text-white hover:bg-indigo-700"
+              >
+                <ArrowLeft className="h-3.5 w-3.5" />
+                前往编码工作区
+              </button>
+            </div>
+          ) : (
+            <>
+              {/* Gate + Weighted Score Banner */}
+              <div
+                className={`flex flex-wrap items-center justify-between gap-4 rounded-2xl border p-4 shadow-sm ${
+                  deliveryGate.delivery_ready
+                    ? "border-emerald-200 bg-emerald-50/70"
+                    : "border-rose-200 bg-rose-50/70"
+                }`}
+              >
+                <div>
+                  <div className="flex items-center gap-2 text-base font-extrabold text-slate-900">
+                    {deliveryGate.delivery_ready ? (
+                      <CheckCircle2 className="h-5 w-5 text-emerald-600" />
+                    ) : (
+                      <ShieldAlert className="h-5 w-5 text-rose-600" />
+                    )}
+                    <span>{deliveryGate.status_label}</span>
+                  </div>
+                  <p className="mt-1 text-xs text-slate-700">{deliveryGate.summary}</p>
+                </div>
+
+                <div className="flex items-center gap-3">
+                  {scoreDelta?.prev_score !== null && scoreDelta?.prev_score !== undefined && (
+                    <span className="rounded-full bg-white px-3 py-1 text-xs font-bold text-indigo-700 shadow-sm">
+                      上轮 {scoreDelta.prev_score} → {scoreDelta.current_score}（
+                      {scoreDelta.score_delta >= 0 ? "+" : ""}
+                      {scoreDelta.score_delta}）
+                    </span>
+                  )}
+                  <div className="text-right">
+                    <div className="text-[11px] text-slate-500">当前综合得分</div>
+                    <div className="text-2xl font-extrabold text-slate-900">
+                      {session.latest_score ?? "--"} 分
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              {/* Sandbox Output */}
+              <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
+                <div className="mb-2 flex items-center justify-between">
+                  <h3 className="flex items-center gap-1.5 text-sm font-bold text-slate-900">
+                    <Terminal className="h-4 w-4 text-indigo-600" />
+                    第 {latestSub.round_no} 轮隔离测试实测日志（权重 {currentStageWeight}%）
+                  </h3>
+                  <span className="font-mono text-xs text-slate-500">
+                    本阶段得分 {review.stage_scores?.[currentStageName] ?? "--"} 分 · 耗时{" "}
+                    {latestSub.sandbox_output?.elapsed_ms ?? 0}ms
+                  </span>
+                </div>
+                <div
+                  className={`rounded-xl border p-3 font-mono text-xs leading-relaxed ${
+                    latestSub.sandbox_passed
+                      ? "border-emerald-200 bg-emerald-50 text-emerald-950"
+                      : "border-rose-200 bg-rose-50 text-rose-950"
+                  }`}
+                >
+                  {latestSub.sandbox_output?.stdout}
+                </div>
+              </div>
+
+              {/* Dual Diagnosis Cards */}
+              <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+                <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
+                  <h4 className="mb-2 text-xs font-bold text-slate-800">
+                    1. 项目代码缺点（精确到行号）
+                  </h4>
+                  {currentDefects.length === 0 ? (
+                    <p className="rounded-lg bg-slate-50 p-3 text-xs text-slate-500">
+                      本轮未检出显著代码缺陷。
+                    </p>
+                  ) : (
+                    <div className="space-y-2">
+                      {currentDefects.map((d, idx) => (
+                        <div
+                          key={idx}
+                          className={`rounded-xl border p-3 text-xs ${
+                            d.severity === "redline"
+                              ? "border-rose-200 bg-rose-50/70"
+                              : d.severity === "warning"
+                              ? "border-amber-200 bg-amber-50/70"
+                              : "border-slate-200 bg-slate-50"
+                          }`}
+                        >
+                          <div className="flex items-center gap-1.5 font-bold text-slate-900">
+                            <span className="rounded bg-white px-1.5 py-0.5 font-mono shadow-sm">
+                              L{String(d.line || 1).padStart(3, "0")}
+                            </span>
+                            <span className="text-rose-700">[{d.rule_code}]</span>
+                            <span>{d.title}</span>
+                          </div>
+                          <p className="mt-1 leading-relaxed text-slate-700">
+                            {renderInlineCode(d.plain_explanation)}
+                          </p>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+
+                <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
+                  <h4 className="mb-2 text-xs font-bold text-slate-800">
+                    2. 个人能力不足（思维/流程）
+                  </h4>
+                  {personalGaps.length === 0 ? (
+                    <p className="rounded-lg bg-slate-50 p-3 text-xs text-slate-500">
+                      整体工程思路清晰。
+                    </p>
+                  ) : (
+                    <ul className="space-y-2">
+                      {personalGaps.map((g, idx) => (
+                        <li
+                          key={idx}
+                          className="rounded-xl border border-amber-200 bg-amber-50/50 px-3 py-2.5 text-xs leading-relaxed text-amber-950"
+                        >
+                          • {renderInlineCode(g)}
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    const codeIdx = stages.findIndex((s) => getStageKind(s) === "coding");
+                    if (codeIdx >= 0) setActiveStageIdx(codeIdx);
+                  }}
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-4 py-2 text-xs font-bold text-slate-700 hover:bg-slate-50"
+                >
+                  <ArrowLeft className="h-3.5 w-3.5" />
+                  返回修改代码重测
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setActiveStageIdx(stages.length - 1)}
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-4 py-2 text-xs font-bold text-white hover:bg-emerald-700"
+                >
+                  前往下一阶段：{stages[stages.length - 1]}
+                  <ArrowRight className="h-3.5 w-3.5" />
+                </button>
+              </div>
+            </>
+          )}
+        </div>
+      )}
+
+      {/* ==================== FOCUSED PAGE 4: ANTI-COPYPASTE Q&A & WEIGHTED SUMMARY ==================== */}
+      {currentStageKind === "qa" && (
+        <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
+          {/* Left: Targeted Q&A */}
+          <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm lg:col-span-7">
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <ShieldCheck className="h-5 w-5 text-emerald-600" />
+                <h3 className="text-sm font-extrabold text-slate-900">
+                  {currentStageName} · 防 AI 黑盒代写核验
+                </h3>
+                <span className="rounded-full bg-indigo-50 px-2.5 py-0.5 text-xs font-bold text-indigo-700">
+                  权重 {currentStageWeight}%
+                </span>
+              </div>
+              {qaStarted && (
+                <span
+                  className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 font-mono text-xs font-bold ${
+                    qaSecondsLeft <= 20
+                      ? "bg-rose-100 text-rose-700"
+                      : "bg-indigo-100 text-indigo-700"
+                  }`}
+                >
+                  <Clock className="h-3.5 w-3.5" />
+                  {qaSecondsLeft}s
+                </span>
+              )}
+            </div>
+
+            {!qaStarted && session.qa_evaluation?.understanding_score === undefined && (
+              <div className="mt-4 space-y-3 text-xs text-slate-600">
+                <p className="leading-relaxed">
+                  不反对编码时借助 AI 提效，但交卷前必须能讲清关键行号的设计原理与边界取舍。通过隔离压测后，系统将根据你的真实代码改动生成 2 道限时 90 秒追问。
+                </p>
+                <button
+                  type="button"
+                  onClick={handleGenerateQA}
+                  disabled={loadingQA || !latestSub?.sandbox_passed}
+                  className="w-full rounded-xl bg-emerald-600 px-4 py-3 text-xs font-bold text-white hover:bg-emerald-700 disabled:cursor-not-allowed disabled:bg-slate-200 disabled:text-slate-500"
+                >
+                  {loadingQA
+                    ? `Reasoner 正在生成行号绑定追问（约 10–20 秒，已耗时 ${elapsedQASec}s）...`
+                    : latestSub?.sandbox_passed
+                    ? "开始靶向追问（生成 2 题 · 限时 90 秒/题）"
+                    : "需先通过代码隔离压测，方可解锁靶向追问"}
+                </button>
+              </div>
+            )}
+
+            {qaStarted && qaQuestions[qaActiveIdx] && (
+              <div className="mt-4 space-y-3 text-xs">
+                <div className="rounded-xl border border-indigo-200 bg-indigo-50/70 p-3.5">
+                  <div className="mb-1 flex items-center justify-between font-bold text-indigo-800">
+                    <span>
+                      追问 {qaActiveIdx + 1} / {qaQuestions.length} · 绑定行号{" "}
+                      {qaQuestions[qaActiveIdx].line_ref}
+                    </span>
+                    {qaTimedOutMap[qaQuestions[qaActiveIdx].id] && (
+                      <span className="text-rose-600">已超时（仍可补交记录）</span>
+                    )}
+                  </div>
+                  <p className="font-medium leading-relaxed text-slate-900">
+                    {renderInlineCode(qaQuestions[qaActiveIdx].question)}
+                  </p>
+                </div>
+
+                <textarea
+                  rows={5}
+                  value={qaAnswers[qaQuestions[qaActiveIdx].id] || ""}
+                  onChange={(e) =>
+                    setQaAnswers((prev) => ({
+                      ...prev,
+                      [qaQuestions[qaActiveIdx].id]: e.target.value,
+                    }))
+                  }
+                  onPaste={() => setPasteCount((c) => c + 1)}
+                  placeholder="请用你自己的工程语言解释原理、事务/限流取舍与边界兜底..."
+                  className="w-full rounded-xl border border-slate-300 p-3 text-xs focus:border-indigo-500 focus:outline-none"
+                />
+
+                <button
+                  type="button"
+                  onClick={handleNextOrSubmitQA}
+                  disabled={loadingQA}
+                  className="w-full rounded-xl bg-slate-900 px-4 py-2.5 text-xs font-bold text-white hover:bg-slate-800"
+                >
+                  {loadingQA
+                    ? `正在评估理解度与生成凭证（已耗时 ${elapsedQASec}s）...`
+                    : qaActiveIdx < qaQuestions.length - 1
+                    ? "下一题 →"
+                    : "提交终审答辩并生成能力凭证"}
+                </button>
+              </div>
+            )}
+
+            {session.qa_evaluation?.understanding_score !== undefined && !qaStarted && (
+              <div className="mt-4 space-y-3">
+                <div className="rounded-xl border border-emerald-200 bg-emerald-50/70 p-4 text-xs">
+                  <div className="flex items-center justify-between font-bold text-emerald-900">
+                    <span>原理核验评级：{session.qa_evaluation.verdict}</span>
+                    <span className="text-lg font-extrabold">
+                      {session.qa_evaluation.understanding_score} 分
+                    </span>
+                  </div>
+                  <p className="mt-1.5 leading-relaxed text-slate-700">
+                    {renderInlineCode(session.qa_evaluation.feedback)}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setCertOpen(true)}
+                  className="inline-flex w-full items-center justify-center gap-1.5 rounded-xl bg-indigo-600 px-4 py-2.5 text-xs font-bold text-white hover:bg-indigo-700"
+                >
+                  <Sparkles className="h-4 w-4" />
+                  查看《岗位实训能力与交付准入凭证》与雷达图
+                </button>
+              </div>
+            )}
+          </div>
+
+          {/* Right: Complete Weighted Breakdown Per Stage */}
+          <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm lg:col-span-5">
+            <h3 className="text-sm font-extrabold text-slate-900">
+              全流程各阶段权重得分明细
+            </h3>
+            <p className="mt-1 text-xs text-slate-500">
+              清晰展示每个阶段的实际完成情况、权重占比与对最终加权总分的贡献：
+            </p>
+            <div className="mt-3 space-y-2.5 text-xs">
+              {stages.map((st, idx) => {
+                const w = session.weights?.[st] ?? 0;
+                const sc = getStageEarnedScore(st, idx);
+                const contrib = sc !== null ? ((sc * w) / 100).toFixed(1) : "--";
+                return (
+                  <div key={st} className="rounded-xl border border-slate-200 bg-slate-50/70 p-3">
+                    <div className="flex items-center justify-between font-bold text-slate-900">
+                      <span>
+                        {idx + 1}. {st}（权重 {w}%）
+                      </span>
+                      <span className="font-mono text-indigo-700">
+                        {sc !== null ? `${sc} 分` : "待完成"}
+                      </span>
+                    </div>
+                    <div className="mt-1 flex items-center justify-between text-[11px] text-slate-500">
+                      <span>加权贡献：{contrib} 分</span>
+                      <button
+                        type="button"
+                        onClick={() => setActiveStageIdx(idx)}
+                        className="font-semibold text-indigo-600 hover:underline"
+                      >
+                        去本页查看 →
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+
+            <div className="mt-4 flex items-center justify-between rounded-xl bg-slate-900 px-4 py-3 text-white">
+              <span className="text-xs font-semibold">当前总加权分（及格线 {session.pass_score}）</span>
+              <span className="font-mono text-xl font-extrabold">
+                {session.latest_score ?? "--"} 分
+              </span>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Right-Edge Collapsible Slide-Over Drawer (Hidden Until Clicked) */}
+      <TelemetryDrawer session={session} />
+
+      <CertificateModal
+        open={certOpen}
+        onClose={() => setCertOpen(false)}
+        data={{
+          ...session,
+          ...review,
+          delivery_gate: deliveryGate,
+          sandbox_output: latestSub?.sandbox_output,
+          redline_violations: latestSub?.redline_violations,
+          certificate: session.latest_report?.certificate,
+        }}
+      />
     </div>
   );
 }
