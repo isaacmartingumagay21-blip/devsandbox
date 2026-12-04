@@ -49,9 +49,15 @@
 .product-ui select { min-height: 42px; }
 .product-ui input[type="checkbox"], .product-ui input[type="range"] { accent-color: #2563eb; }
 .product-ui textarea { line-height: 1.8; }
-.product-ui button.bg-neutral-900, .product-ui button.bg-slate-900 { background-color: #2563eb; }
-.product-ui button.bg-neutral-900:hover, .product-ui button.bg-slate-900:hover { background-color: #1d4ed8; }
-.product-ui button:disabled { cursor: not-allowed; }
+.product-ui button.bg-neutral-900:enabled, .product-ui button.bg-slate-900:enabled { background-color: #2563eb; }
+.product-ui button.bg-neutral-900:enabled:hover, .product-ui button.bg-slate-900:enabled:hover { background-color: #1d4ed8; }
+.product-ui button:disabled, .product-ui button:disabled:hover {
+  cursor: not-allowed;
+  background-color: #e2e8f0;
+  color: #334155;
+  opacity: 1;
+  box-shadow: none;
+}
 .product-ui main > div { animation: workspace-in 180ms ease-out; }
 .product-ui main .rounded-xl.border.bg-white { box-shadow: 0 2px 8px rgb(15 23 42 / 0.025); }
 .product-ui pre, .product-ui .font-mono { font-family: "Cascadia Code", Consolas, "Microsoft YaHei", monospace; }

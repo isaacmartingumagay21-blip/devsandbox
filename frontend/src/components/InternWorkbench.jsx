@@ -1592,7 +1592,7 @@ export default function InternWorkbench({
                     ? `正在生成追问（已耗时 ${elapsedQASec}s）...`
                     : latestSub?.sandbox_passed
                     ? "开始答辩复盘（2 题 · 90 秒/题）"
-                    : "需先通过代码隔离压测"}
+                    : "请先在测试阶段通过代码验收"}
                 </button>
               </div>
             )}
