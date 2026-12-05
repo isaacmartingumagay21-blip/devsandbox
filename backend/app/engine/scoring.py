@@ -7,6 +7,21 @@ from typing import Dict, List, Optional
 from app.config import BLOCKCHAIN_LABEL
 
 
+def required_report_stages(stages):
+    return [s for s in stages if not any(k in s for k in ("编码", "修复", "重构", "压测", "追问"))]
+
+
+def review_material_checks(row, lab):
+    reports = json.loads(row.get("stage_deliverables_json") or "{}")
+    qa = json.loads(row.get("qa_answers_json") or "{}")
+    missing = [s for s in required_report_stages(lab["pipeline_stages"]) if not isinstance(reports.get(s), dict) or not reports[s].get("content", "").strip()]
+    understanding = isinstance(qa, dict) and float(qa.get("understanding_score", 0)) >= 70
+    blockers = (["待提交：" + "、".join(missing)] if missing else [])
+    if not understanding:
+        blockers.append("当前版本代码追问需完成且理解评分达到70分")
+    return {"reports_complete": not missing, "understanding_passed": understanding, "blockers": blockers}
+
+
 def clamp_score(value: float) -> float:
     return round(max(0.0, min(100.0, float(value))), 1)
 
@@ -27,15 +42,22 @@ def evaluate_delivery_gate(
     weighted_score: float,
     pass_score: float,
     redline_violations: List[Dict],
+    *,
+    gate_passed: bool = False,
+    sandbox_passed: bool = False,
 ) -> Dict:
-    """Red-Line one-vote veto: delivery_ready requires BOTH score >= pass_score AND 0 redline violations."""
+    """Scores never override the current submission's mandatory technical checks."""
     has_redline = len(redline_violations) > 0
     score_ok = weighted_score >= pass_score
-    delivery_ready = score_ok and (not has_redline)
+    technical_ok = bool(gate_passed and sandbox_passed)
+    delivery_ready = technical_ok and score_ok and (not has_redline)
 
     if delivery_ready:
         status_label = "绿灯 · 符合企业交付标准"
         summary = f"加权总分 {weighted_score} 分（达标线 {pass_score} 分），交付红线违规 0 项，允许进入主管终审签批。"
+    elif not technical_ok:
+        status_label = "检查未通过 · 暂不可进入终审"
+        summary = f"综合分 {weighted_score} 分；当前版本尚未通过静态检查或必过测试，分数不能替代运行验证，请修复后重交。"
     elif has_redline:
         codes = "、".join(v.get("code", "REDLINE") for v in redline_violations)
         status_label = "红灯阻断 · 触发交付红线一票否决"
@@ -49,8 +71,22 @@ def evaluate_delivery_gate(
         "status_label": status_label,
         "summary": summary,
         "score_ok": score_ok,
+        "technical_passed": technical_ok,
         "redline_count": len(redline_violations),
     }
+
+
+def current_delivery_report(row, latest):
+    """Re-evaluate stored reports as well, so legacy green labels cannot bypass policy."""
+    report = json.loads(row.get("latest_report_json") or "{}")
+    if latest:
+        gate = evaluate_delivery_gate(float(latest["weighted_score"]), float(row["pass_score"]),
+                                     json.loads(latest["redline_violations_json"]),
+                                     gate_passed=bool(latest["gate_passed"]), sandbox_passed=bool(latest["sandbox_passed"]))
+        report.update(delivery_gate=gate, delivery_ready=gate["delivery_ready"], delivery_policy_version=2)
+        report.pop("certificate", None)
+        report["certificate"] = generate_certificate_fingerprint(report)
+    return report
 
 
 def compute_score_delta(

@@ -23,7 +23,6 @@ export default function App() {
   const [tasks, setTasks] = useState([]);
   const [labs, setLabs] = useState([]);
   const [selectedTaskId, setSelectedTaskId] = useState("");
-  const [launchRequest, setLaunchRequest] = useState({ taskId: "", seq: 0 });
   const [snapshots, setSnapshots] = useState([]);
   const [snapshotMode, setSnapshotMode] = useState(false);
   const [snapshotIdx, setSnapshotIdx] = useState(0);
@@ -110,7 +109,6 @@ export default function App() {
     const tk = await api.getTasks();
     setTasks(tk.tasks || []);
     setSelectedTaskId(newTaskId);
-    setLaunchRequest((prev) => ({ taskId: newTaskId, seq: prev.seq + 1 }));
     showToast(
       `任务已发布成功（口令 ${inviteCode}）！请点击右上角「退出 / 切换身份」登录学生账号（student / 123456）进行实训答题。`,
       "success"
@@ -266,7 +264,6 @@ export default function App() {
             currentUser={user}
             selectedTaskId={selectedTaskId}
             onSelectTaskId={setSelectedTaskId}
-            launchRequest={launchRequest}
             snapshotMode={snapshotMode}
             activeSnapshot={snapshots[snapshotIdx]}
             onShowToast={showToast}

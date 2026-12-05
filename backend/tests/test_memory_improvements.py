@@ -1,3 +1,4 @@
+from conftest import complete_materials
 import json
 import uuid
 
@@ -79,6 +80,7 @@ def test_custom_case_publication_reuse_idempotence_and_revocation(client_and_rol
     rule_code = "SHIP-" + uuid.uuid4().hex[:8].upper()
     upsert_norm_with_consolidation(rule_code, "配送金额规范", "计价", "warning", False, "配送金额不能为负。")
     task = client.post("/api/enterprise/tasks", headers=supervisor, json={"lab_id": lab_id, "redlines": [rule_code]}).json()
+    assert client.post("/api/intern/tasks/join", headers=student, json={"invite_code": task["invite_code"]}).status_code == 200
     session = client.post("/api/intern/sessions", headers=student, json={"task_id": task["id"]}).json()["session_id"]
     publish = f"/api/enterprise/reports/{session}/consolidate-sop"
     decide = f"/api/enterprise/reports/{session}/decision"
@@ -91,6 +93,7 @@ def test_custom_case_publication_reuse_idempotence_and_revocation(client_and_rol
     success = client.post(submit, headers=student, json={"code": fixed})
     assert success.status_code == 200 and success.json()["latest_submission"]["sandbox_passed"]
     assert client.post(publish, headers=supervisor).status_code == 409
+    complete_materials(client, session, student)
     client.post(decide, headers=supervisor, json={"decision": "approved", "note": "金额封底与异常分支正确，联系 13812345678。"})
     res = client.post(publish, headers=supervisor)
     assert res.status_code == 200, res.text
@@ -121,21 +124,25 @@ def test_custom_case_publication_reuse_idempotence_and_revocation(client_and_rol
     with db_session() as conn:
         assert conn.execute("SELECT status FROM memory_case_studies WHERE id=?", (sop["case_id"],)).fetchone()[0] == "withdrawn"
     # A fresh submission requires fresh approval, even if its code is still passing.
+    complete_materials(client, session, student)
     client.post(decide, headers=supervisor, json={"decision": "approved", "note": "重新确认修复"})
     assert client.post(publish, headers=supervisor).status_code == 200
     assert client.post(submit, headers=student, json={"code": fixed + "\n# another submission\n"}).status_code == 200
     assert client.post(publish, headers=supervisor).status_code == 409
     assert not any(r["id"] == sop["case_id"] for r in detect_deprecated_code_patterns(starter, lab_id=lab_id))
     # A policy revision stops recall of cases validated under the old policy.
+    complete_materials(client, session, student)
     client.post(decide, headers=supervisor, json={"decision": "approved", "note": "新提交复核通过"})
     updated = client.post(publish, headers=supervisor).json()
     assert "case_id" in updated
     upsert_norm_with_consolidation(rule_code, "配送金额规范更新", "计价", "warning", False, "配送金额不得为负，折扣也不得为负。")
     with db_session() as conn:
         assert conn.execute("SELECT status FROM memory_case_studies WHERE id=?", (updated["case_id"],)).fetchone()[0] == "needs_review"
+    complete_materials(client, session, student)
     client.post(decide, headers=supervisor, json={"decision": "approved", "note": "未重新提交的复核"})
     assert client.post(publish, headers=supervisor).status_code == 409
     client.post(decide, headers=supervisor, json={"decision": "rejected", "note": "仍需按新规验证"})
+    complete_materials(client, session, student)
     client.post(decide, headers=supervisor, json={"decision": "approved", "note": "重复签批也不能绕过新规验证"})
     assert client.post(publish, headers=supervisor).status_code == 409
 

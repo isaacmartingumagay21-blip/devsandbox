@@ -7,6 +7,7 @@ from typing import Any, Dict, List
 
 from app.database import db_session, utc_now_iso
 from app.engine.sanitizer import sanitize_text
+from app.engine.scoring import review_material_checks, evaluate_delivery_gate
 
 
 def _clean(value: str) -> str:
@@ -55,13 +56,17 @@ def publish_verified_case(session_id: str) -> Dict[str, Any]:
 
     with db_session() as conn:
         conn.execute("BEGIN IMMEDIATE")
-        row = conn.execute("SELECT s.*, t.title AS task_title, t.redlines_json, t.lab_id "
+        row = conn.execute("SELECT s.*, t.title AS task_title, t.redlines_json, t.lab_id, t.pass_score "
                            "FROM sessions s JOIN tasks t ON t.id=s.task_id WHERE s.id=?", (session_id,)).fetchone()
         latest = conn.execute("SELECT * FROM submissions WHERE session_id=? ORDER BY round_no DESC LIMIT 1", (session_id,)).fetchone()
         if row["supervisor_decision"] != "approved":
             raise PermissionError("请先完成主管验收，再发布团队经验。")
         if not latest or not latest["gate_passed"] or not latest["sandbox_passed"]:
             raise PermissionError("最新提交必须同时通过静态检查和沙箱验证，才能沉淀经验。")
+        readiness = review_material_checks(dict(row), lab)
+        gate = evaluate_delivery_gate(latest["weighted_score"], row["pass_score"], json.loads(latest["redline_violations_json"]), gate_passed=bool(latest["gate_passed"]), sandbox_passed=bool(latest["sandbox_passed"]))
+        if readiness["blockers"] or not gate["delivery_ready"]:
+            raise PermissionError("交付材料、追问或成绩尚未达到当前验收要求，请补齐并重新复核。")
         if row["supervisor_submission_id"] != latest["id"]:
             raise PermissionError("主管签批未绑定最新提交，请重新复核。")
 
@@ -70,7 +75,10 @@ def publish_verified_case(session_id: str) -> Dict[str, Any]:
                               (session_id, latest["round_no"])).fetchone()
         before = failed["code"] if failed else lab["starter_code"]
         after = latest["code"]
-        facts = _facts(after)
+        files = json.loads(row["project_files_json"] or "[]")
+        extracted = [_facts(f["content"]) for f in files if f["path"].endswith(".py")] if files else [_facts(after)]
+        facts = {"symbols": list(dict.fromkeys(symbol for fact in extracted for symbol in fact["symbols"])),
+                 "exceptions": list(dict.fromkeys(branch for fact in extracted for branch in fact["exceptions"]))[:8]}
         diff = "\n".join(difflib.unified_diff(before.splitlines(), after.splitlines(), lineterm=""))
         if not diff:
             raise PermissionError("未发现相对旧实现的代码变更，不能生成修复经验。")

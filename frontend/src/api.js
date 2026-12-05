@@ -117,7 +117,7 @@ export const api = {
   // Intern
   getLabs: () => request("/intern/labs"),
   getTaskByCode: (inviteCode) =>
-    request(`/intern/tasks/by-code/${encodeURIComponent(inviteCode)}`),
+    request("/intern/tasks/join", { method: "POST", body: JSON.stringify({ invite_code: inviteCode }) }),
   getMySessions: () => request("/intern/sessions"),
   startSession: (taskId, internName) =>
     request("/intern/sessions", {

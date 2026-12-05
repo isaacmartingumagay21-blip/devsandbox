@@ -5,6 +5,8 @@ import json
 from app.data.labs import get_lab_by_id
 from app.database import db_session, utc_now_iso
 from app.engine.learning_career import digest
+from app.engine.task_contract import public_task_facts
+from app.engine.scoring import review_material_checks
 
 
 def _event(conn, session_id, role, event_type, source_ref, payload):
@@ -34,10 +36,15 @@ def build_workstations(session_id):
             snapshot = {"task_id": row["task_id"], "title": row["task_title"], "goal": row["custom_brief"] or lab["brief"],
                         "mode": row["mode"], "milestones": lab["pipeline_stages"], "weights": json.loads(row["weights_json"]),
                         "pass_score": row["pass_score"], "norm_refs": refs,
-                        "acceptance": ["提交本人的分析与实现", "通过静态与沙箱检查", "完成针对代码的追问", "由主管进行最终复核"]}
+                        "acceptance": ["提交本人的分析与实现", "通过静态与沙箱检查", "完成当前代码追问且理解评分达到70分", "由主管进行最终复核"],
+                        **public_task_facts(lab)}
             conn.execute("INSERT OR IGNORE INTO training_contracts VALUES (?,?,?,?)", (session_id, json.dumps(snapshot, ensure_ascii=False), digest(snapshot), utc_now_iso()))
             contract = conn.execute("SELECT * FROM training_contracts WHERE session_id=?", (session_id,)).fetchone()
         spec = json.loads(contract["snapshot_json"])
+        if "interfaces" not in spec:
+            spec.update(public_task_facts(lab))
+            conn.execute("UPDATE training_contracts SET snapshot_json=?,content_hash=? WHERE session_id=?", (json.dumps(spec,ensure_ascii=False),digest(spec),session_id))
+            contract = conn.execute("SELECT * FROM training_contracts WHERE session_id=?", (session_id,)).fetchone()
         _event(conn, session_id, "P-01", "acceptance_defined", row["task_id"], {"contract_hash": contract["content_hash"]})
         subs = [dict(r) for r in conn.execute("SELECT * FROM submissions WHERE session_id=? ORDER BY round_no", (session_id,))]
         for sub in subs:
@@ -56,8 +63,9 @@ def build_workstations(session_id):
         events = [dict(r) for r in conn.execute("SELECT * FROM training_events WHERE session_id=? ORDER BY rowid", (session_id,))]
     approved = bool(latest and row["supervisor_decision"] == "approved" and row["supervisor_submission_id"] == latest["id"])
     technical_ok = bool(latest and latest["gate_passed"] and latest["sandbox_passed"] and not json.loads(latest["redline_violations_json"]))
-    checks = {"contract": True, "code": bool(latest), "test_run": bool(latest), "technical_pass": technical_ok,
-              "understanding": bool(qa), "supervisor_approval": approved, "references_resolve": references_ok}
+    readiness = review_material_checks(row, lab)
+    checks = {"reports_complete": readiness["reports_complete"], "contract": True, "code": bool(latest), "test_run": bool(latest), "technical_pass": technical_ok,
+              "understanding": readiness["understanding_passed"], "supervisor_approval": approved, "references_resolve": references_ok}
     stations = [
         {"id": "P-01", "title": "客户代表", "actor": "产品经理 Agent", "status": "验收标准已记录", "detail": "澄清业务诉求与边界，保留目标和验收标准；最终签批由主管完成。"},
         {"id": "M-01", "title": "生产者", "actor": "学生 + 分级 AI 提示", "status": f"已提交 {len(subs)} 个版本" if latest else "等待学生实施", "detail": "学生负责方案与实现；训练可用提示，考核限制辅助。实现者不能给自己签批。"},

@@ -88,6 +88,7 @@ export default function EnterprisePortal({
   const [norms, setNorms] = useState([]);
 
   // Custom project lab authoring state
+  const [customContractNotes, setCustomContractNotes] = useState("");
   const [customLabTitle, setCustomLabTitle] = useState("");
   const [customLabState, setCustomLabState] = useState("unstarted");
   const [customLabBrief, setCustomLabBrief] = useState("");
@@ -109,6 +110,7 @@ export default function EnterprisePortal({
   const [selectedBaselineId, setSelectedBaselineId] = useState("anti_loss");
   const [selectedLabId, setSelectedLabId] = useState("lab_concurrency_hotfix");
   const [mode, setMode] = useState("training");
+  const [visibility, setVisibility] = useState("invite");
   const [customTitle, setCustomTitle] = useState("");
   const [customBrief, setCustomBrief] = useState("");
   const [weights, setWeights] = useState({});
@@ -274,6 +276,7 @@ export default function EnterprisePortal({
         weights,
         redlines,
         budget_cny: Number(budgetCny),
+        visibility,
         pass_score: Number(passScore),
         competency_tags: competencyTags.length ? competencyTags : undefined,
       };
@@ -371,6 +374,7 @@ export default function EnterprisePortal({
         incident_logs: customLabLogs.trim(),
         starter_code: (customProjectFiles.find((f) => f.editable)?.content || customLabStarter),
         project_files: customProjectFiles,
+        contract_notes: customContractNotes,
         test_harness_code: customLabTests,
       });
       await onLabCreated?.();
@@ -632,6 +636,9 @@ export default function EnterprisePortal({
                   </div>
 
                   <div className="space-y-4 lg:col-span-7">
+                    <label className="block text-xs font-semibold text-neutral-800">接口与验收约定（学生可见）
+                      <textarea rows={3} value={customContractNotes} onChange={(e) => setCustomContractNotes(e.target.value)} placeholder="说明输入、返回值、成功/失败行为及边界；请勿填写参考实现。未声明的约定由教师补充，助手不会自行编造。" className="mt-2 w-full rounded-lg border border-neutral-300 p-3 text-xs font-normal" />
+                    </label>
                     <div>
                       <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
                         <div>
@@ -753,9 +760,15 @@ export default function EnterprisePortal({
                           onChange={(e) => setMode(e.target.value)}
                           className="mt-1 w-full rounded-lg border border-neutral-300 px-3 py-2 text-xs font-medium text-neutral-900"
                         >
-                          <option value="training">训练模式（允许渐进提示与参考对比）</option>
+                          <option value="training">训练模式（允许分级辅导）</option>
                           <option value="exam">正式考核（闭卷锁提示 + 粘贴监测）</option>
                         </select>
+                      <label className="mt-3 block text-xs text-neutral-700">任务参与方式
+                        <select value={visibility} onChange={(e) => setVisibility(e.target.value)} className="mt-1 w-full rounded-lg border border-neutral-300 bg-white px-3 py-2 text-xs">
+                          <option value="invite">凭口令加入（未加入者不可见）</option>
+                          <option value="public">公开练习（所有学生可参加）</option>
+                        </select>
+                      </label>
                       </div>
                     </div>
 
@@ -1424,6 +1437,7 @@ export default function EnterprisePortal({
                   </div>
                 )}
 
+                {(reportDetail.review_readiness?.blockers || []).length > 0 && <p className="rounded-lg bg-amber-50 p-3 text-xs text-amber-800">验收前需补齐：{reportDetail.review_readiness.blockers.join("；")}</p>}
                 {/* Supervisor Final Sign-off Footer */}
                 <div className="rounded-xl border border-neutral-200 bg-neutral-50 p-4">
                   <div className="mb-2 text-xs font-semibold text-neutral-900">主管终审签批意见</div>
@@ -1438,7 +1452,9 @@ export default function EnterprisePortal({
                     <button
                       type="button"
                       onClick={() => handleDecision("approved")}
-                      className="inline-flex items-center gap-1 rounded-lg bg-emerald-700 px-3.5 py-2 text-xs font-semibold text-white transition-colors hover:bg-emerald-800"
+                      disabled={!reportDetail.delivery_gate?.delivery_ready || (reportDetail.review_readiness?.blockers || []).length > 0}
+                      title={reportDetail.delivery_gate?.delivery_ready ? "核对当前版本证据后验收" : "当前提交尚未达到交付要求，请先修复"}
+                      className="inline-flex items-center gap-1 rounded-lg bg-emerald-700 px-3.5 py-2 text-xs font-semibold text-white transition-colors hover:bg-emerald-800 disabled:cursor-not-allowed disabled:opacity-50"
                     >
                       <ThumbsUp className="h-3.5 w-3.5" strokeWidth={1.6} />
                       验收通过

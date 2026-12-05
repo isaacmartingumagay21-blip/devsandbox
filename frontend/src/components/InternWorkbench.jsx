@@ -83,7 +83,6 @@ export default function InternWorkbench({
   tasks,
   currentUser,
   onSelectTaskId,
-  launchRequest,
   snapshotMode,
   activeSnapshot,
   onShowToast,
@@ -163,13 +162,7 @@ export default function InternWorkbench({
     loadMySessions();
   }, [tasks.length, snapshotMode]);
 
-  // Explicit launch from EnterprisePortal goes straight into stage view
-  useEffect(() => {
-    if (launchRequest?.seq > 0 && launchRequest.taskId) {
-      handleStartSession(launchRequest.taskId, currentUser?.display_name || internName, true);
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [launchRequest?.seq]);
+
 
   useEffect(() => {
     if (chatEndRef.current) {

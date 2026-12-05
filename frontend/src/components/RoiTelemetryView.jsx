@@ -73,14 +73,14 @@ export default function RoiTelemetryView({ isActive, onShowToast }) {
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
         <div className="rounded-xl border border-neutral-200 bg-white p-4">
           <div className="flex items-center justify-between text-xs text-neutral-500">
-            <span>实训场次与调用数</span>
+            <span>实训场次 / 模型调用次数</span>
             <Database className="h-4 w-4 text-neutral-400" strokeWidth={1.6} />
           </div>
           <div className="mt-2 font-mono text-2xl font-semibold tabular-nums text-neutral-900">
             {data.session_count} / {data.api_calls_count}
           </div>
           <div className="mt-1 text-xs tabular-nums text-neutral-500">
-            累计 {data.total_tokens} Tokens · ¥{data.total_cost_cny}
+            累计 {data.total_tokens} Tokens · 估算 ¥{data.total_cost_cny}
           </div>
         </div>
 
@@ -111,22 +111,16 @@ export default function RoiTelemetryView({ isActive, onShowToast }) {
         </div>
 
         <div className="rounded-xl border border-neutral-200 bg-white p-4">
-          <div className="flex items-center justify-between text-xs text-neutral-500">
-            <span>单人带教边际成本对比</span>
-            <Coins className="h-4 w-4 text-neutral-400" strokeWidth={1.6} />
-          </div>
-          <div className="mt-2 font-mono text-2xl font-semibold tabular-nums text-neutral-900">
-            ¥{roi.ai_sandbox_cny_per_intern}{" "}
-            <span className="text-xs font-normal text-neutral-400 line-through">
-              ¥{roi.traditional_mentoring_cny_per_intern}
-            </span>
-          </div>
-          <div className="mt-1 text-xs tabular-nums text-neutral-500">
-            人工耗时 {roi.traditional_hours_per_intern}h vs {roi.ai_hours_per_intern}h 抽查
-          </div>
+          <div className="text-xs text-neutral-500">每场实训模型费用估算</div>
+          <div className="mt-2 font-mono text-2xl font-semibold text-neutral-900">¥{roi.ai_sandbox_cny_per_intern}</div>
+          <p className="mt-1 text-xs text-neutral-500">只统计已返回用量；不推算导师工时节省。</p>
         </div>
       </div>
 
+      <p className="rounded-lg border border-neutral-200 bg-white px-4 py-3 text-xs leading-relaxed text-neutral-600">
+        本地检查 {data.local_checks_count || 0} 次 · 离线规则评价 {data.offline_evaluations_count || 0} 次（均不计入模型调用）。
+        模型请求失败 {data.failed_api_calls_count || 0} 次；其中 {data.unknown_usage_calls_count || 0} 次未返回用量，费用尚不可确认。
+      </p>
       {/* Main Chart (2/3) + Architecture Summary List (1/3) */}
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
         <div className="rounded-xl border border-neutral-200 bg-white p-5 lg:col-span-8">
@@ -135,7 +129,7 @@ export default function RoiTelemetryView({ isActive, onShowToast }) {
               高频缺陷规范分布
             </h3>
             <span className="text-xs text-neutral-500">
-              来源：本地 SQLite 真实提交库
+              各轮提交命中次数，同一规则每轮计一次
             </span>
           </div>
           <div className="h-72 w-full">
@@ -169,7 +163,7 @@ export default function RoiTelemetryView({ isActive, onShowToast }) {
                 2. Diff 切片与前缀缓存
               </div>
               <p className="mt-1 leading-relaxed text-neutral-600">
-                仅送审变更 Unified Diff 与行号；规范库从 Token 0 起固定，多轮复用缓存单价骤降。
+                结合代码差异和带行号的上下文评阅；固定规范前缀可复用缓存，实际命中以调用记录为准。
               </p>
             </div>
             <div className="rounded-lg border border-neutral-200 bg-neutral-50 p-3">

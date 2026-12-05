@@ -14,6 +14,7 @@ from app.data.labs import PROJECT_STATE_PIPELINES, get_all_labs_dict, get_lab_by
 from app.database import db_session, new_id, utc_now_iso
 from app.engine.agents import compute_unified_diff
 from app.engine.auth import get_current_user, require_enterprise
+from app.engine.task_access import task_filter, require_report_access
 from app.data.career import SKILLS
 from app.engine.training_workstations import build_workstations
 from app.engine.memory_learning import invalidate_session_knowledge
@@ -26,7 +27,7 @@ from app.engine.memory_engine import (
     upsert_norm_with_consolidation,
 )
 from app.engine.sanitizer import sanitize_text
-from app.engine.scoring import generate_certificate_fingerprint
+from app.engine.scoring import generate_certificate_fingerprint, review_material_checks, current_delivery_report
 from app.engine.zero_token_gate import run_zero_token_gate
 from app.schemas import (
     CreateCustomLabRequest,
@@ -185,14 +186,16 @@ def create_custom_lab(req: CreateCustomLabRequest, _user: Dict = Depends(require
                 now,
             ),
         )
+        conn.execute("UPDATE custom_labs SET contract_notes=?,created_by=? WHERE id=?", (sanitize_text(req.contract_notes.strip())["sanitized_text"], _user["id"], lab_id))
     return {"lab": get_lab_by_id(lab_id)}
 
 
 @router.get("/tasks")
 def list_tasks(_user: Dict = Depends(get_current_user)) -> Dict:
     all_labs = get_all_labs_dict()
+    clause, params = task_filter(_user)
     with db_session() as conn:
-        rows = conn.execute("SELECT * FROM tasks ORDER BY created_at DESC").fetchall()
+        rows = conn.execute(f"SELECT t.* FROM tasks t WHERE {clause} ORDER BY t.created_at DESC", params).fetchall()
     tasks = []
     for r in rows:
         item = dict(r)
@@ -212,6 +215,11 @@ def create_task(req: CreateTaskRequest, _user: Dict = Depends(require_enterprise
     lab = get_lab_by_id(req.lab_id)
     if not lab:
         raise HTTPException(status_code=404, detail=f"未找到实验靶场: {req.lab_id}")
+    if lab.get("is_custom"):
+        with db_session() as conn:
+            owner = conn.execute("SELECT created_by FROM custom_labs WHERE id=?", (lab["id"],)).fetchone()
+        if not owner or owner[0] != _user["id"]:
+            raise HTTPException(status_code=403, detail="只能使用自己创建的自定义课题。")
     baseline = INDUSTRY_BASELINES.get(req.baseline_id, INDUSTRY_BASELINES["anti_loss"])
 
     stages = lab["pipeline_stages"]
@@ -255,7 +263,7 @@ def create_task(req: CreateTaskRequest, _user: Dict = Depends(require_enterprise
             ),
         )
 
-        conn.execute("UPDATE tasks SET competency_tags_json=? WHERE id=?", (json.dumps(req.competency_tags or []), task_id))
+        conn.execute("UPDATE tasks SET competency_tags_json=?,created_by=?,visibility=? WHERE id=?", (json.dumps(req.competency_tags or []), _user["id"], req.visibility, task_id))
 
     return {
         "id": task_id,
@@ -267,6 +275,7 @@ def create_task(req: CreateTaskRequest, _user: Dict = Depends(require_enterprise
         "weights": weights_dict,
         "redlines": redlines,
         "competency_tags": req.competency_tags or [],
+        "visibility": req.visibility,
     }
 
 
@@ -278,15 +287,17 @@ def list_reports(_user: Dict = Depends(require_enterprise)) -> Dict:
             SELECT s.*, t.title AS task_title, t.lab_id, t.project_state, t.pass_score, t.redlines_json, t.weights_json
             FROM sessions s
             JOIN tasks t ON s.task_id = t.id
-            WHERE EXISTS (SELECT 1 FROM submissions sub WHERE sub.session_id = s.id)
+            WHERE t.created_by=? AND EXISTS (SELECT 1 FROM submissions sub WHERE sub.session_id = s.id)
             ORDER BY s.updated_at DESC
-            """
+            """, (_user["id"],)
         ).fetchall()
 
     reports = []
     for r in rows:
         latest_report = json.loads(r["latest_report_json"] or "{}")
-        gate = latest_report.get("delivery_gate", {})
+        with db_session() as conn:
+            latest = conn.execute("SELECT * FROM submissions WHERE session_id=? ORDER BY round_no DESC LIMIT 1", (r["id"],)).fetchone()
+        gate = current_delivery_report(dict(r), dict(latest) if latest else None).get("delivery_gate", {})
         reports.append(
             {
                 "session_id": r["id"],
@@ -314,6 +325,7 @@ def list_reports(_user: Dict = Depends(require_enterprise)) -> Dict:
 
 @router.get("/reports/{session_id}")
 def get_report_detail(session_id: str, _user: Dict = Depends(require_enterprise)) -> Dict:
+    require_report_access(session_id, _user)
     with db_session() as conn:
         row = conn.execute(
             """
@@ -337,6 +349,7 @@ def get_report_detail(session_id: str, _user: Dict = Depends(require_enterprise)
         raise HTTPException(status_code=404, detail=f"未找到实验靶场: {row['lab_id']}")
     latest_report = json.loads(row["latest_report_json"] or "{}")
     latest_sub = dict(subs[0]) if subs else None
+    latest_report = current_delivery_report(dict(row), latest_sub)
     diff_text = compute_unified_diff(lab["starter_code"], row["current_code"])
 
     sandbox_output = json.loads(latest_sub["sandbox_output_json"]) if latest_sub else {}
@@ -362,6 +375,7 @@ def get_report_detail(session_id: str, _user: Dict = Depends(require_enterprise)
         "session_id": session_id,
         "intern_name": row["intern_name"],
         "workstations": build_workstations(session_id),
+        "review_readiness": review_material_checks(dict(row), lab),
         "task_title": row["task_title"],
         "lab_id": row["lab_id"],
         "project_state": row["project_state"],
@@ -405,13 +419,20 @@ def submit_supervisor_decision(
     req: SupervisorDecisionRequest,
     _user: Dict = Depends(require_enterprise),
 ) -> Dict:
+    require_report_access(session_id, _user)
     if req.decision not in ("approved", "rejected"):
         raise HTTPException(status_code=400, detail="decision 必须为 approved 或 rejected")
     with db_session() as conn:
-        row = conn.execute("SELECT id FROM sessions WHERE id = ?", (session_id,)).fetchone()
+        row = conn.execute("SELECT s.*,t.lab_id FROM sessions s JOIN tasks t ON t.id=s.task_id WHERE s.id=?", (session_id,)).fetchone()
         if not row:
             raise HTTPException(status_code=404, detail="未找到对应实训会话")
-        latest = conn.execute("SELECT id FROM submissions WHERE session_id=? ORDER BY round_no DESC LIMIT 1", (session_id,)).fetchone()
+        latest = conn.execute("SELECT * FROM submissions WHERE session_id=? ORDER BY round_no DESC LIMIT 1", (session_id,)).fetchone()
+        if req.decision == "approved" and (not latest or not latest["gate_passed"] or not latest["sandbox_passed"] or not latest["delivery_ready"]):
+            raise HTTPException(status_code=409, detail="最新提交必须通过静态检查、必过测试并达到交付要求，才能验收通过。")
+        if req.decision == "approved":
+            readiness = review_material_checks(dict(row), get_lab_by_id(row["lab_id"]))
+            if readiness["blockers"]:
+                raise HTTPException(status_code=409, detail="；".join(readiness["blockers"]))
         if req.decision == "rejected":
             invalidate_session_knowledge(conn, session_id)
         conn.execute(
@@ -433,6 +454,7 @@ def submit_supervisor_decision(
 
 @router.post("/reports/{session_id}/consolidate-sop")
 def api_consolidate_sop(session_id: str, _user: Dict = Depends(require_enterprise)) -> Dict:
+    require_report_access(session_id, _user)
     try:
         return consolidate_session_to_sop(session_id)
     except PermissionError as exc:
@@ -444,73 +466,47 @@ def api_consolidate_sop(session_id: str, _user: Dict = Depends(require_enterpris
 @router.get("/roi-telemetry")
 def get_roi_telemetry(_user: Dict = Depends(require_enterprise)) -> Dict:
     with db_session() as conn:
-        sess_agg = conn.execute(
-            """
-            SELECT COUNT(*) AS session_count,
-                   COALESCE(SUM(total_tokens), 0) AS total_tokens,
-                   COALESCE(SUM(cache_hit_tokens), 0) AS cache_hit_tokens,
-                   COALESCE(SUM(saved_gate_tokens), 0) AS saved_gate_tokens,
-                   COALESCE(SUM(total_cost_cny), 0.0) AS total_cost_cny
-            FROM sessions
-            """
-        ).fetchone()
-        tok_agg = conn.execute(
-            """
-            SELECT COALESCE(SUM(prompt_tokens), 0) AS prompt_sum,
-                   COALESCE(SUM(cache_hit_tokens), 0) AS hit_sum,
-                   COUNT(*) AS call_count
-            FROM token_ledger
-            """
-        ).fetchone()
-        subs = conn.execute(
-            "SELECT agent_review_json, redline_violations_json FROM submissions"
-        ).fetchall()
-        # Only sessions with at least one real submission count as effective training sessions
-        active_count = conn.execute("SELECT COUNT(DISTINCT session_id) FROM submissions").fetchone()[0]
-
-    session_count = active_count or 0
-    total_cost = round(float(sess_agg["total_cost_cny"] or 0.0), 4)
-    prompt_sum = tok_agg["prompt_sum"] or 0
-    hit_sum = tok_agg["hit_sum"] or 0
-    cum_hit_rate = round(hit_sum / prompt_sum, 4) if prompt_sum > 0 else 0.0
-    saved_tokens = int(sess_agg["saved_gate_tokens"] or 0)
-    # Approximate saving at 2.5 RMB / 1M blended tokens
-    saved_cny = round((saved_tokens / 1_000_000.0) * 2.5, 4)
-
-    # Aggregate real rule violations observed in DB submissions
-    rule_counts: Dict[str, int] = {"CWE-362": 0, "CWE-89": 0, "CWE-532": 0, "CWE-798": 0, "ENG-02": 0, "ENG-03": 0}
+        sessions = [dict(r) for r in conn.execute("SELECT s.* FROM sessions s JOIN tasks t ON t.id=s.task_id WHERE t.created_by=?", (_user["id"],))]
+        ledger = [dict(r) for r in conn.execute("SELECT l.* FROM token_ledger l JOIN sessions s ON s.id=l.session_id JOIN tasks t ON t.id=s.task_id WHERE t.created_by=?", (_user["id"],))]
+        subs = [dict(r) for r in conn.execute("SELECT sub.* FROM submissions sub JOIN sessions s ON s.id=sub.session_id JOIN tasks t ON t.id=s.task_id WHERE t.created_by=?", (_user["id"],))]
+    api_rows = [r for r in ledger if r["execution_type"] == "model_api"]
+    prompt_sum = sum(r["prompt_tokens"] for r in api_rows)
+    hit_sum = sum(r["cache_hit_tokens"] for r in api_rows)
+    total_tokens = sum(r["prompt_tokens"] + r["completion_tokens"] for r in api_rows)
+    total_cost = round(sum(r["cost_cny"] for r in api_rows), 6)
+    saved_tokens = sum(r["saved_by_gate_tokens"] for r in ledger if r["execution_type"] == "local_check")
+    active_count = len({r["session_id"] for r in subs})
+    rule_counts = {"CWE-362": 0, "CWE-89": 0, "CWE-532": 0, "CWE-798": 0, "ENG-02": 0, "ENG-03": 0}
+    offline_count = 0
     for sub in subs:
         review = json.loads(sub["agent_review_json"] or "{}")
-        for code in review.get("hit_norm_codes", []):
+        offline_count += int(bool(review.get("offline_fallback")))
+        codes = set(review.get("hit_norm_codes", []))
+        codes.update(d.get("rule_code") for d in review.get("project_defects", []))
+        codes.update(d.get("code") for d in json.loads(sub["redline_violations_json"] or "[]"))
+        for code in codes:
             if code in rule_counts:
                 rule_counts[code] += 1
-        for d in review.get("project_defects", []):
-            code = d.get("rule_code")
-            if code in rule_counts:
-                rule_counts[code] += 1
-
-    avg_ai_cost_per_intern = round(total_cost / session_count, 4) if session_count > 0 else 0.0
-    traditional_cost_per_intern = 4500.0  # 资深研发工程师 15h * ¥300/h 估算
-
+    for session in sessions:
+        qa = json.loads(session["qa_answers_json"] or "{}")
+        offline_count += int(isinstance(qa, dict) and bool(qa.get("offline_fallback")))
+        offline_count += sum(bool(v.get("offline_fallback")) for v in json.loads(session["stage_deliverables_json"] or "{}").values() if isinstance(v, dict))
     return {
-        "session_count": session_count,
-        "api_calls_count": tok_agg["call_count"] or 0,
-        "total_tokens": sess_agg["total_tokens"] or 0,
+        "session_count": active_count,
+        "api_calls_count": len(api_rows),
+        "successful_api_calls_count": sum(r["execution_status"] == "completed" for r in api_rows),
+        "failed_api_calls_count": sum(r["execution_status"] == "error" for r in api_rows),
+        "unknown_usage_calls_count": sum(not r["usage_known"] for r in api_rows),
+        "local_checks_count": sum(r["execution_type"] == "local_check" for r in ledger),
+        "offline_evaluations_count": offline_count,
+        "total_tokens": total_tokens,
         "cache_hit_tokens": hit_sum,
-        "cumulative_cache_hit_rate": cum_hit_rate,
+        "cumulative_cache_hit_rate": round(hit_sum/prompt_sum, 4) if prompt_sum else 0,
         "saved_gate_tokens": saved_tokens,
-        "saved_gate_cny": saved_cny,
+        "saved_gate_cny": round(saved_tokens/1_000_000*2.5, 4),
         "total_cost_cny": total_cost,
-        "roi_comparison": {
-            "traditional_mentoring_cny_per_intern": traditional_cost_per_intern,
-            "ai_sandbox_cny_per_intern": avg_ai_cost_per_intern,
-            "traditional_hours_per_intern": 20.0,
-            "ai_hours_per_intern": 0.5,
-            "cost_reduction_note": "基于真实 API 词元计费与资深工程师带教工时行业基准估算对比",
-        },
-        "weakness_heatmap": [
-            {"rule_code": k, "count": v} for k, v in rule_counts.items()
-        ],
-        "data_provenance_label": "当前统计基于本机 SQLite 实时实测会话与提交记录聚合生成",
+        "roi_comparison": {"ai_sandbox_cny_per_intern": round(total_cost/active_count, 6) if active_count else 0},
+        "weakness_heatmap": [{"rule_code": k, "count": v} for k,v in rule_counts.items()],
+        "data_provenance_label": "当前账号名下任务的实训记录；模型费用按已返回用量和配置单价估算，未返回用量的请求单列。",
         "isolation_label": ISOLATION_LABEL,
     }

@@ -15,7 +15,7 @@ def get_demo_status() -> Dict:
     live = has_live_api_key()
     return {
         "app_name": "职境工坊 DevSandbox",
-        "release": "training-focus-v1",
+        "release": "verified-training-v2",
         "education_flow": ["真实企业工单", "个性化辅导", "独立验证", "交付验收"],
         "live_api_enabled": live,
         "engine_mode_label": "DeepSeek 实时多智能体引擎" if live else "离线演示降级模式（未配置 DEEPSEEK_API_KEY）",

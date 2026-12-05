@@ -157,6 +157,11 @@ CREATE TABLE IF NOT EXISTS tasks (
     created_at TEXT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS task_memberships (
+    user_id TEXT NOT NULL, task_id TEXT NOT NULL, joined_at TEXT NOT NULL,
+    PRIMARY KEY(user_id, task_id)
+);
+
 CREATE TABLE IF NOT EXISTS sessions (
     id TEXT PRIMARY KEY,
     task_id TEXT NOT NULL,
@@ -290,16 +295,32 @@ def _create_schema_and_seed(conn: sqlite3.Connection) -> None:
     if "focus_skills_json" not in profile_cols:
         conn.execute("ALTER TABLE learning_profiles ADD COLUMN focus_skills_json TEXT NOT NULL DEFAULT '[]'")
     task_cols = {r[1] for r in conn.execute("PRAGMA table_info(tasks)")}
+    if "created_by" not in task_cols:
+        conn.execute("ALTER TABLE tasks ADD COLUMN created_by TEXT NOT NULL DEFAULT ''")
+    if "visibility" not in task_cols:
+        conn.execute("ALTER TABLE tasks ADD COLUMN visibility TEXT NOT NULL DEFAULT 'invite'")
     if "competency_tags_json" not in task_cols:
         conn.execute("ALTER TABLE tasks ADD COLUMN competency_tags_json TEXT NOT NULL DEFAULT '[]'")
     for table in ("procedural_sops", "memory_relations"):
         if "status" not in {r[1] for r in conn.execute(f"PRAGMA table_info({table})")}:
             conn.execute(f"ALTER TABLE {table} ADD COLUMN status TEXT NOT NULL DEFAULT 'active'")
+    ledger_cols = {r[1] for r in conn.execute("PRAGMA table_info(token_ledger)")}
+    if "execution_type" not in ledger_cols:
+        conn.execute("ALTER TABLE token_ledger ADD COLUMN execution_type TEXT NOT NULL DEFAULT 'model_api'")
+        conn.execute("UPDATE token_ledger SET execution_type='local_check' WHERE model='local-ast-gate'")
+    if "execution_status" not in ledger_cols:
+        conn.execute("ALTER TABLE token_ledger ADD COLUMN execution_status TEXT NOT NULL DEFAULT 'completed'")
+    if "usage_known" not in ledger_cols:
+        conn.execute("ALTER TABLE token_ledger ADD COLUMN usage_known INTEGER NOT NULL DEFAULT 1")
     # Raw training records stay private; only explicitly approved case extracts are shared.
     conn.execute("UPDATE memory_episodes SET access_role='enterprise_only' "
                  "WHERE event_type IN ('submission_defect','verified_fix','supervisor_review')")
 
     lab_cols = {r[1] for r in conn.execute("PRAGMA table_info(custom_labs)").fetchall()}
+    if "created_by" not in lab_cols:
+        conn.execute("ALTER TABLE custom_labs ADD COLUMN created_by TEXT NOT NULL DEFAULT ''")
+    if "contract_notes" not in lab_cols:
+        conn.execute("ALTER TABLE custom_labs ADD COLUMN contract_notes TEXT NOT NULL DEFAULT ''")
     if "project_files_json" not in lab_cols:
         conn.execute("ALTER TABLE custom_labs ADD COLUMN project_files_json TEXT NOT NULL DEFAULT '[]'")
 
@@ -710,6 +731,14 @@ def _create_schema_and_seed(conn: sqlite3.Connection) -> None:
             lab = GOLDEN_LABS[lab_id]
             expected_title = f"{lab['title']}（{'训练模式' if mode == 'training' else '正式考核'}）"
             conn.execute("UPDATE tasks SET title = ?, mode = ? WHERE id = ?", (expected_title, mode, task_id))
+
+    # Existing records remain with the original demo supervisor; sessions keep access.
+    conn.execute("UPDATE tasks SET created_by='user_enterprise_demo' WHERE created_by=''")
+    conn.execute("UPDATE custom_labs SET created_by='user_enterprise_demo' WHERE created_by=''")
+    for task_id, *_ in DEFAULT_TASK_CONFIGS:
+        conn.execute("UPDATE tasks SET visibility='public' WHERE id=?", (task_id,))
+    conn.execute("INSERT OR IGNORE INTO task_memberships(user_id,task_id,joined_at) "
+                 "SELECT user_id,task_id,MIN(created_at) FROM sessions WHERE user_id<>'' GROUP BY user_id,task_id")
 
 
 def get_connection() -> sqlite3.Connection:

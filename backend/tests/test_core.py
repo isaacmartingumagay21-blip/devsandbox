@@ -1,3 +1,4 @@
+from conftest import complete_materials
 """Core automated verification tests for DevSandbox engines and APIs."""
 
 import os
@@ -108,7 +109,7 @@ def test_scoring_redline_veto_sha256_and_sanitizer():
     )
     assert blocked_gate["delivery_ready"] is False
 
-    ready_gate = evaluate_delivery_gate(weighted_score=total, pass_score=75.0, redline_violations=[])
+    ready_gate = evaluate_delivery_gate(weighted_score=total, pass_score=75.0, redline_violations=[], gate_passed=True, sandbox_passed=True)
     assert ready_gate["delivery_ready"] is True
 
     delta = compute_score_delta(62.0, 89.5, 3, 1)
@@ -252,6 +253,7 @@ def test_fastapi_end_to_end_flow():
         )
         assert task_r.status_code == 200
         task_id = task_r.json()["id"]
+        assert client.post("/api/intern/tasks/join", headers=stu_headers, json={"invite_code": task_r.json()["invite_code"]}).status_code == 200
         invite_code = task_r.json()["invite_code"]
 
         # Invite code lookup works (200) and invalid code returns 404
@@ -317,6 +319,7 @@ def test_fastapi_end_to_end_flow():
         assert rep_r.status_code == 200
         assert rep_r.json()["paste_events_count"] == 1
 
+        complete_materials(client, sess_id, stu_headers)
         dec_r = client.post(
             f"/api/enterprise/reports/{sess_id}/decision",
             headers=ent_headers,
@@ -522,13 +525,13 @@ def test_layered_memory_consolidation_rbac_multihop_and_sop():
         s_r = client.post("/api/intern/sessions", headers=stu_headers, json={"task_id": "task_default_concurrency"})
         sid = s_r.json()["session_id"]
         qa_r = client.post(f"/api/intern/sessions/{sid}/targeted-qa/generate", headers=stu_headers)
-        assert qa_r.status_code == 200
-        assert len(qa_r.json()["questions"]) >= 2
+        assert qa_r.status_code == 400
         assert client.post(f"/api/enterprise/reports/{sid}/consolidate-sop", headers=ent_headers).status_code == 409
         submit = client.post(f"/api/intern/sessions/{sid}/submit", headers=stu_headers,
                              json={"code": GOLDEN_LABS["lab_concurrency_hotfix"]["reference_code"]})
         assert submit.status_code == 200
         assert submit.json()["latest_submission"]["sandbox_passed"]
+        complete_materials(client, sid, stu_headers)
         client.post(f"/api/enterprise/reports/{sid}/decision", headers=ent_headers,
                     json={"decision": "approved", "note": "使用事务和条件更新，压测验证通过。"})
         sop_r = client.post(f"/api/enterprise/reports/{sid}/consolidate-sop", headers=ent_headers)
@@ -642,6 +645,7 @@ def test_custom_lab_creation_and_isolated_assert_execution():
         )
         assert task_r.status_code == 200
         task_id = task_r.json()["id"]
+        assert client.post("/api/intern/tasks/join", headers=stu_headers, json={"invite_code": task_r.json()["invite_code"]}).status_code == 200
 
         sess_r = client.post("/api/intern/sessions", headers=stu_headers, json={"task_id": task_id})
         assert sess_r.status_code == 200

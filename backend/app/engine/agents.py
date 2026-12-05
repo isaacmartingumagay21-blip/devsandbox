@@ -12,6 +12,7 @@ from app.engine.memory_engine import (
     detect_deprecated_code_patterns,
 )
 from app.engine.scoring import clamp_score
+from app.engine.task_contract import render_facts
 from app.engine.specialist_agents import run_multi_agent_review
 
 
@@ -65,72 +66,48 @@ def _validate_line_no(line_no: int, total_lines: int) -> int:
 
 
 def pm_chat_reply(
-    session_id: str,
-    lab: Dict,
-    user_message: str,
-    chat_history: List[Dict],
-    budget_cny: float,
-    turn_count: int,
+    session_id: str, lab: Dict, user_message: str, chat_history: List[Dict],
+    budget_cny: float, turn_count: int, mode: str = "training", contract: Optional[Dict] = None,
 ) -> Dict:
-    """Product Manager / Mentor Agent using deepseek-chat JSON mode."""
-    static_prefix = build_static_norm_prefix()
-    hidden_reqs = "\n".join(f"- {item}" for item in lab.get("hidden_requirements", []))
-    recent_turns = "\n".join(
-        f"{m['role']}: {m['content']}" for m in chat_history[-6:]
-    )
-    prompt = (
-        f"当前任务：{lab['title']}（状态：{lab['state_label']}）。\n"
-        f"需求背景：{lab['brief']}\n"
-        f"隐藏关键边界契约（仅当实习生主动追问对应问题时才清晰解答）：\n{hidden_reqs}\n"
-        f"近期对话：\n{recent_turns}\n"
-        f"实习生最新提问：{user_message}\n\n"
-        "请你作为【产品经理/研发导师 Agent】回复，并判断是否需要在本轮注入突发变更事件（建议在第2轮左右注入）。\n"
-        "请严格返回如下 json 格式：\n"
-        "{\n"
-        '  "reply": "清晰、口语化、有工程指导意义的答复",\n'
-        '  "clarified_points": ["实习生本轮主动问清的关键边界点（可为空数组）"],\n'
-        '  "inject_incident": false,\n'
-        '  "suggested_step_advance": false\n'
-        "}"
-    )
+    """Models may route a clarification, but only published facts are rendered."""
+    if contract is None:
+        from app.engine.task_contract import public_task_facts
+        contract = {"goal": lab["brief"], **public_task_facts(lab)}
+    text = user_message.lower()
+    interface_terms = ("接口", "返回", "签名", "参数", "类型", "格式", "return")
+    requirement_terms = ("并发数", "多少", "几张", "初始库存", "验收", "要求", "限流阈值", "几天")
+    implementation_terms = ("修复", "怎么改", "如何改", "根因", "给代码", "代码实现", "sql语句", "sql 语句", "begin immediate", "哪一行", "怎么实现")
+    section = "interfaces" if any(k in text for k in interface_terms) else "requirements" if any(k in text for k in requirement_terms) else "all"
+    if any(k in text for k in interface_terms) and any(k in text for k in requirement_terms):
+        section = "all"
+    implementation = any(k in text for k in implementation_terms)
+    res = None
+    # An exam has no model-generated coaching path, including during an outage.
+    if mode != "exam" and not implementation and section == "all":
+        res = call_chat_json(
+            "你只负责将需求澄清问题分类，不能生成答案、代码、接口约定或修改任何事实。输出json。",
+            f"问题：{user_message}\n仅返回 {{\"section\": \"goal|interfaces|requirements|all|implementation\"}}，section必须选其中一个。",
+            "需求澄清意图分类", session_id, budget_cny,
+        )
+        selected = res["data"].get("section") if res.get("ok") and isinstance(res.get("data"), dict) else None
+        if selected == "implementation":
+            implementation = True
+        elif selected in ("goal", "interfaces", "requirements", "all"):
+            section = selected
+    if implementation:
+        reply = ("当前为正式考核，需求助手仅澄清已发布要求，不提供故障定位、修改步骤或参考代码。\n\n" if mode == "exam" else "实现与故障定位请到编码阶段主动请求分级提示，系统会记录辅导等级。需求助手在这里提供已发布要求。\n\n") + render_facts(contract, "requirements")
+    else:
+        reply = "以下来自本次任务已确认的要求；未声明的内容请联系教师补充。\n\n" + render_facts(contract, section)
+    return {"reply": reply, "clarified_points": contract.get("requirements", []),
+            "incident_message": None, "offline_fallback": bool(res and not res.get("ok")),
+            "response_source": "published_task_contract", "policy": "exam_requirements_only" if mode == "exam" else "requirements_only",
+            "budget_exceeded": bool(res and res.get("budget_exceeded")), "usage": res.get("usage") if res else None}
 
-    res = call_chat_json(static_prefix, prompt, "产品经理 Agent", session_id, budget_cny)
-    if res["ok"] and isinstance(res["data"], dict):
-        data = res["data"]
-        inject = bool(data.get("inject_incident", False)) or (turn_count == 2)
-        return {
-            "reply": str(data.get("reply", "请结合报错日志和边界条件继续推进。")),
-            "clarified_points": list(data.get("clarified_points", [])),
-            "incident_message": lab.get("pm_incident_event") if inject else None,
-            "offline_fallback": False,
-            "budget_exceeded": False,
-            "usage": res.get("usage"),
-        }
 
-    # Graceful offline deterministic fallback
-    msg_lower = user_message.lower()
-    bullets = []
-    if any(k in msg_lower for k in ["并发", "超卖", "锁", "库存", "事务"]):
-        bullets.append("并发扣减必须保证检查与扣减原子执行（如 `BEGIN IMMEDIATE` + `WHERE stock > 0`），避免竞争超时。")
-    if any(k in msg_lower for k in ["注入", "sql", "脱敏", "手机", "日志", "filter", "筛选"]):
-        bullets.append("SQL 必须全部使用 `?` 参数化占位符；日志中手机号必须脱敏为 `138****5678`。")
-    if any(k in msg_lower for k in ["限流", "窗口", "退款", "天数", "负数", "边界", "异常"]):
-        bullets.append("限流阈值为同一 `client_id` 每 1.0 秒最多 5 次（超限返回 code=429）；退款仅限 0~7 天且未拆封，非法参数返回 code=400。")
-    if not bullets:
-        bullets = lab.get("hidden_requirements", [])[:2]
-
-    fallback_reply = (
-        "[离线演示降级模式 · 未配置实时 DeepSeek Key]\n"
-        "产品经理答复：\n" + "\n".join(f"• {b}" for b in bullets)
-    )
-    return {
-        "reply": fallback_reply,
-        "clarified_points": bullets,
-        "incident_message": lab.get("pm_incident_event") if turn_count >= 2 else None,
-        "offline_fallback": True,
-        "budget_exceeded": res.get("budget_exceeded", False),
-        "usage": None,
-    }
+def visible_recalled_decisions(decisions, hint_level):
+    if hint_level >= 3:
+        return decisions
+    return [{**d, "replacement_code": "", "deprecated_code": ""} for d in decisions]
 
 
 def progressive_hint(
@@ -173,7 +150,7 @@ def progressive_hint(
             "hint_title": str(d.get("hint_title", f"Lv{hint_level} 引导提示")),
             "hint_content": str(d.get("hint_content", "")),
             "related_rule": str(d.get("related_rule", "")),
-            "recalled_decisions": wm["recalled_decisions"],
+            "recalled_decisions": visible_recalled_decisions(wm["recalled_decisions"], hint_level),
             "paged_tokens": wm["paged_tokens"],
             "offline_fallback": False,
         }
@@ -212,7 +189,7 @@ def progressive_hint(
         "hint_title": f"[离线演示降级模式] {title}",
         "hint_content": body,
         "related_rule": rule,
-        "recalled_decisions": wm["recalled_decisions"],
+        "recalled_decisions": visible_recalled_decisions(wm["recalled_decisions"], hint_level),
         "paged_tokens": wm["paged_tokens"],
         "offline_fallback": True,
     }

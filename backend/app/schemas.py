@@ -39,7 +39,8 @@ class MemoryQueryRequest(BaseModel):
 class CreateTaskRequest(BaseModel):
     title: Optional[str] = None
     lab_id: str
-    mode: str = "training"  # training | exam
+    mode: str = Field(default="training", pattern="^(training|exam)$")
+    visibility: str = Field(default="invite", pattern="^(public|invite)$")
     baseline_id: str = "anti_loss"
     custom_brief: str = ""
     weights: Optional[Dict[str, float]] = None
@@ -66,6 +67,10 @@ class SupervisorDecisionRequest(BaseModel):
 class StartSessionRequest(BaseModel):
     task_id: str
     intern_name: Optional[str] = None
+
+
+class JoinTaskRequest(BaseModel):
+    invite_code: str = Field(..., min_length=1, max_length=80)
 
 
 class ChatRequest(BaseModel):
@@ -109,4 +114,5 @@ class CreateCustomLabRequest(BaseModel):
     project_files: Optional[List[Dict[str, object]]] = None
     test_harness_code: str = Field(..., min_length=5)
     reference_code: str = ""
+    contract_notes: str = Field(default="", max_length=5000)
     required_symbols: Optional[List[str]] = None

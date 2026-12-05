@@ -110,6 +110,7 @@ def test_teacher_project_context_can_be_repaired_and_checked():
         })
         assert lab.status_code == 200, lab.text
         task = client.post("/api/enterprise/tasks", headers=teacher, json={"lab_id": lab.json()["lab"]["id"], "mode": "training"}).json()
+        assert client.post("/api/intern/tasks/join", headers=student, json={"invite_code": task["invite_code"]}).status_code == 200
         session = client.post("/api/intern/sessions", headers=student, json={"task_id": task["id"]}).json()
         assert all(f["editable"] for f in session["project_files"])
         files = session["project_files"]

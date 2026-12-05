@@ -1,0 +1,142 @@
+{
+  "mode": "isolated_local_database_models_disabled",
+  "passed": 19,
+  "total": 19,
+  "checks": [
+    {
+      "scenario": "新学生可跳过热身直接实训",
+      "passed": true,
+      "detail": "没有记录时显示待验证，不按零能力评分。"
+    },
+    {
+      "scenario": "完整源码开放且没有自动答案",
+      "passed": true,
+      "detail": "默认入口不指向预设修复文件。"
+    },
+    {
+      "scenario": "失败提交形成训练反馈",
+      "passed": true,
+      "detail": {
+        "failure": "[FAIL] 30 并发抢购测试未通过：初始库存 10，实际领券 30 张，期末库存 -20，异常数 0（耗时 2164ms）。",
+        "next_focus": [
+          "测试与边界验证",
+          "代码实现与交付"
+        ]
+      }
+    },
+    {
+      "scenario": "未经审核不能发布工程经验",
+      "passed": true,
+      "detail": {
+        "detail": "请先完成主管验收，再发布团队经验。"
+      }
+    },
+    {
+      "scenario": "分级辅导与降级标记",
+      "passed": true,
+      "detail": "本地核验显式关闭模型；该结果只验证辅导流程。"
+    },
+    {
+      "scenario": "排障报告可保存并反馈",
+      "passed": true,
+      "detail": {
+        "score": 92.0,
+        "evaluation_mode": "offline"
+      }
+    },
+    {
+      "scenario": "修复后实际项目验证通过",
+      "passed": true,
+      "detail": "[PASS] 30 并发抢购测试通过：初始库存 10，成功发放 10 张，期末库存 0，零超卖、零锁表异常（耗时 2102ms）。"
+    },
+    {
+      "scenario": "针对当前提交生成追问与复盘",
+      "passed": true,
+      "detail": {
+        "question_count": 2,
+        "status": "completed",
+        "offline": true
+      }
+    },
+    {
+      "scenario": "教师验收与交付证据",
+      "passed": true,
+      "detail": {
+        "status": "reviewed",
+        "versions": 2
+      }
+    },
+    {
+      "scenario": "学生记录权限隔离",
+      "passed": true,
+      "detail": "其他学生不能读取该会话或证据，学生不能发布教师任务。"
+    },
+    {
+      "scenario": "工程经验进入检索与操作流程",
+      "passed": true,
+      "detail": {
+        "case_id": "case_sub_fed340e772",
+        "steps": 5
+      }
+    },
+    {
+      "scenario": "新版不能沿用旧追问与旧签批",
+      "passed": true,
+      "detail": {
+        "approval": "pending",
+        "old_case_state": "withdrawn"
+      }
+    },
+    {
+      "scenario": "教师自定义课题可凭口令领取",
+      "passed": true,
+      "detail": "已验证课题、测试、任务、口令、学生会话之间的关联。"
+    },
+    {
+      "scenario": "测试失败必须阻止交付",
+      "passed": true,
+      "detail": {
+        "sandbox_passed": false,
+        "delivery_ready": false,
+        "score": 57.4,
+        "pass_score": 40
+      }
+    },
+    {
+      "scenario": "自定义课题使用教师断言验收",
+      "passed": true,
+      "detail": "[PASS] 企业自定义验收测试全部通过（耗时 12ms）。"
+    },
+    {
+      "scenario": "考核提示按钮被后端锁定",
+      "passed": true,
+      "detail": "直接调用提示接口也会拒绝。"
+    },
+    {
+      "scenario": "考核需求助手不应泄露实现答案",
+      "passed": true,
+      "detail": {
+        "offline_reply": "当前为正式考核，需求助手仅澄清已发布要求，不提供故障定位、修改步骤或参考代码。\n\n【验收要求】\n- 初始库存 10 张，验收同时发起 30 个并发领券请求。\n- 最终最多成功发放 10 张，库存不为负；领券记录与库存结果一致，失败请求稳定返回 False。\n- 保留真实并发和原有接口，不得通过改大库存或绕过验收获得通过。"
+      }
+    },
+    {
+      "scenario": "任务口令应有明确的访问边界",
+      "passed": true,
+      "detail": "未加入者的任务列表不包含该任务及口令；正确口令加入后才可开始。"
+    },
+    {
+      "scenario": "脚本检查不能计成付费API调用",
+      "passed": true,
+      "detail": {
+        "api_calls_count": 0,
+        "total_tokens": 0,
+        "total_cost_cny": 0
+      }
+    }
+  ],
+  "regression_suite": {
+    "tests": 38,
+    "result": "passed",
+    "scope": "isolated database; live AI semantic grading not exhaustively evaluated"
+  }
+}

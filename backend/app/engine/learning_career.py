@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+from app.engine.task_access import task_filter
 from typing import Dict
 
 from app.data.career import DIAGNOSTIC, LAB_SKILLS, SKILLS
@@ -125,9 +126,10 @@ def build_dashboard(user_id):
         rows.append({"id": skill, "title": title, "score": score,
                      "state": "已复核" if obs and obs["verified"] else "待补强" if obs and score < 70 else "有实训证据" if obs else "待验证",
                      "evidence": obs, "feedback": obs["note"] if obs else "通过实际任务建立证据；无需先完成测评。"})
+    clause, params = task_filter({"id": user_id, "role": "intern"}, "t")
     with db_session() as conn:
-        tasks = [dict(r) for r in conn.execute("SELECT id,title,lab_id,mode,competency_tags_json FROM tasks "
-                                              "ORDER BY CASE WHEN id LIKE 'task_default_%' THEN 0 ELSE 1 END,created_at,id")]
+        tasks = [dict(r) for r in conn.execute("SELECT t.id,t.title,t.lab_id,t.mode,t.competency_tags_json FROM tasks t WHERE " + clause +
+                                              " ORDER BY CASE WHEN t.id LIKE 'task_default_%' THEN 0 ELSE 1 END,t.created_at,t.id", params)]
         saved = conn.execute("SELECT id,created_at,evidence_hash FROM learning_plan_runs WHERE user_id=? ORDER BY created_at DESC,rowid DESC LIMIT 1", (user_id,)).fetchone()
     ranked, seen_labs = [], set()
     for task in tasks:

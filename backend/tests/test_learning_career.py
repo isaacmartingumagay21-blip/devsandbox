@@ -1,3 +1,4 @@
+from conftest import complete_materials
 import json
 import uuid
 
@@ -110,6 +111,7 @@ def test_four_workstations_actual_evidence_and_fresh_version_required(workspace)
     questions = client.post(url + "/targeted-qa/generate", headers=headers).json()["questions"]
     qa = client.post(url + "/targeted-qa/submit", headers=headers, json={"answers": [{"id": q["id"], "answer": "用 BEGIN IMMEDIATE 获取写锁，配合条件更新与 rowcount 保证原子性；异常回滚并通过唯一索引避免重复领取。"} for q in questions]})
     assert qa.status_code == 200
+    complete_materials(client, sid, headers)
     client.post(f"/api/enterprise/reports/{sid}/decision", headers=boss, json={"decision": "approved", "note": "事务和边界验证通过。"})
     packet = client.get(url + "/evidence-package", headers=headers)
     assert packet.status_code == 200

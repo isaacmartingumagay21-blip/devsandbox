@@ -586,6 +586,7 @@ def _row_to_lab_dict(row: Dict) -> Dict:
         ],
         "reference_code": row.get("reference_code") or "",
         "test_harness_code": row["test_harness_code"],
+        "contract_notes": row.get("contract_notes", ""),
         "is_custom": True,
     }
 

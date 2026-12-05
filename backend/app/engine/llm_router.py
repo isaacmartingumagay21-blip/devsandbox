@@ -21,7 +21,7 @@ def _get_client() -> Optional[OpenAI]:
     if not has_live_api_key():
         return None
     base_url = PEOPLE_TOKEN_BASE_URL or DEEPSEEK_BASE_URL
-    return OpenAI(api_key=get_api_key(), base_url=base_url, timeout=60.0)
+    return OpenAI(api_key=get_api_key(), base_url=base_url, timeout=60.0, max_retries=0)
 
 
 def record_token_ledger(
@@ -35,14 +35,18 @@ def record_token_ledger(
     cost_cny: float,
     latency_ms: int,
     saved_by_gate_tokens: int = 0,
+    execution_type: Optional[str] = None,
+    execution_status: str = "completed",
+    usage_known: bool = True,
 ) -> None:
+    execution_type = execution_type or ("local_check" if model == "local-ast-gate" else "model_api")
     with db_session() as conn:
         conn.execute(
             """
             INSERT INTO token_ledger
             (id, session_id, agent_name, model, prompt_tokens, cache_hit_tokens, cache_miss_tokens,
-             completion_tokens, cost_cny, latency_ms, saved_by_gate_tokens, created_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+             completion_tokens, cost_cny, latency_ms, saved_by_gate_tokens, created_at,execution_type,execution_status,usage_known)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 new_id("tok"),
@@ -56,7 +60,7 @@ def record_token_ledger(
                 cost_cny,
                 latency_ms,
                 saved_by_gate_tokens,
-                utc_now_iso(),
+                utc_now_iso(), execution_type, execution_status, int(usage_known),
             ),
         )
         total_delta = prompt_tokens + completion_tokens
@@ -81,7 +85,7 @@ def get_session_telemetry(session_id: str) -> Dict:
             (session_id,),
         ).fetchone()
         rows = conn.execute(
-            "SELECT agent_name, model, prompt_tokens, cache_hit_tokens, cache_miss_tokens, completion_tokens, cost_cny, latency_ms "
+            "SELECT agent_name, model, prompt_tokens, cache_hit_tokens, cache_miss_tokens, completion_tokens, cost_cny, latency_ms, execution_type,execution_status,usage_known "
             "FROM token_ledger WHERE session_id = ? ORDER BY created_at DESC LIMIT 10",
             (session_id,),
         ).fetchall()
@@ -141,6 +145,7 @@ def call_chat_json(
         return {"ok": False, "budget_exceeded": False, "offline_fallback": True, "data": None, "error": "NO_API_KEY"}
 
     t0 = time.perf_counter()
+    response_received = False
     try:
         resp = client.chat.completions.create(
             model="deepseek-chat",
@@ -151,6 +156,7 @@ def call_chat_json(
             response_format={"type": "json_object"},
             temperature=temperature,
         )
+        response_received = True
         latency_ms = int((time.perf_counter() - t0) * 1000)
         usage = resp.usage
         p_tok = int(getattr(usage, "prompt_tokens", 0) or 0)
@@ -168,6 +174,7 @@ def call_chat_json(
             completion_tokens=c_tok,
             cost_cny=cost,
             latency_ms=latency_ms,
+            usage_known=usage is not None,
         )
         content = resp.choices[0].message.content or "{}"
         parsed = json.loads(content)
@@ -187,6 +194,9 @@ def call_chat_json(
             },
         }
     except Exception as exc:
+        if not response_received:
+            record_token_ledger(session_id, agent_name, "deepseek-chat", 0, 0, 0, 0, 0.0,
+                                int((time.perf_counter()-t0)*1000), execution_status="error", usage_known=False)
         return {
             "ok": False,
             "budget_exceeded": False,
@@ -226,6 +236,7 @@ def call_reasoner(
         }
 
     t0 = time.perf_counter()
+    response_received = False
     try:
         resp = client.chat.completions.create(
             model="deepseek-reasoner",
@@ -235,6 +246,7 @@ def call_reasoner(
             ],
             max_tokens=4096,
         )
+        response_received = True
         latency_ms = int((time.perf_counter() - t0) * 1000)
         usage = resp.usage
         p_tok = int(getattr(usage, "prompt_tokens", 0) or 0)
@@ -252,6 +264,7 @@ def call_reasoner(
             completion_tokens=c_tok,
             cost_cny=cost,
             latency_ms=latency_ms,
+            usage_known=usage is not None,
         )
         msg = resp.choices[0].message
         return {
@@ -271,6 +284,9 @@ def call_reasoner(
             },
         }
     except Exception as exc:
+        if not response_received:
+            record_token_ledger(session_id, agent_name, "deepseek-reasoner", 0, 0, 0, 0, 0.0,
+                                int((time.perf_counter()-t0)*1000), execution_status="error", usage_known=False)
         return {
             "ok": False,
             "budget_exceeded": False,
@@ -343,6 +359,7 @@ def call_agent_with_tools(
     total_cost = 0.0
     t0 = time.perf_counter()
 
+    request_pending = False
     try:
         final_content = ""
         for step in range(max_steps):
@@ -358,7 +375,9 @@ def call_agent_with_tools(
             else:
                 kwargs["response_format"] = {"type": "json_object"}
 
+            request_pending = True
             resp = client.chat.completions.create(**kwargs)
+            request_pending = False
             usage = resp.usage
             p_tok = int(getattr(usage, "prompt_tokens", 0) or 0)
             hit_tok = int(getattr(usage, "prompt_cache_hit_tokens", 0) or 0)
@@ -369,6 +388,11 @@ def call_agent_with_tools(
             total_miss += miss_tok
             total_comp += c_tok
             total_cost += calculate_token_cost_cny("deepseek-chat", hit_tok, miss_tok, c_tok)
+            record_token_ledger(session_id, f"{agent_name} · 第{step+1}轮", "deepseek-chat",
+                                p_tok, hit_tok, miss_tok, c_tok,
+                                calculate_token_cost_cny("deepseek-chat", hit_tok, miss_tok, c_tok),
+                                int((time.perf_counter()-t0)*1000), usage_known=usage is not None)
+
 
             msg = resp.choices[0].message
             tool_calls = getattr(msg, "tool_calls", None) or []
@@ -429,17 +453,6 @@ def call_agent_with_tools(
                 )
 
         latency_ms = int((time.perf_counter() - t0) * 1000)
-        record_token_ledger(
-            session_id=session_id,
-            agent_name=agent_name,
-            model="deepseek-chat",
-            prompt_tokens=total_prompt,
-            cache_hit_tokens=total_hit,
-            cache_miss_tokens=total_miss,
-            completion_tokens=total_comp,
-            cost_cny=round(total_cost, 6),
-            latency_ms=latency_ms,
-        )
         parsed = _parse_json_loose(final_content)
         return {
             "ok": True,
@@ -459,6 +472,9 @@ def call_agent_with_tools(
             },
         }
     except Exception as exc:
+        if request_pending:
+            record_token_ledger(session_id, agent_name, "deepseek-chat", 0, 0, 0, 0, 0.0,
+                                int((time.perf_counter()-t0)*1000), execution_status="error", usage_known=False)
         return {
             "ok": False,
             "budget_exceeded": False,
