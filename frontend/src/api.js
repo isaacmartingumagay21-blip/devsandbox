@@ -90,9 +90,12 @@ export const api = {
       method: "POST",
       body: JSON.stringify(payload),
     }),
-  consolidateSessionSop: (sessionId) =>
+  previewSessionSop: (sessionId) =>
+    request(`/enterprise/reports/${sessionId}/consolidate-sop/preview`, { method: "POST" }),
+  consolidateSessionSop: (sessionId, decision = {}) =>
     request(`/enterprise/reports/${sessionId}/consolidate-sop`, {
       method: "POST",
+      body: JSON.stringify(decision),
     }),
   getTasks: () => request("/enterprise/tasks"),
   createCustomLab: (payload) =>
@@ -155,3 +158,4 @@ export const api = {
       body: JSON.stringify({ answers, paste_events_count: pasteEventsCount }),
     }),
 };
+

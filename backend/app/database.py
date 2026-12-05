@@ -139,6 +139,38 @@ CREATE TABLE IF NOT EXISTS memory_case_studies (
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS memory_case_evidence (
+    submission_id TEXT PRIMARY KEY,
+    case_id TEXT NOT NULL,
+    original_case_id TEXT NOT NULL,
+    session_id TEXT NOT NULL,
+    validation_json TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'active',
+    created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_case_evidence_case ON memory_case_evidence(case_id,status);
+CREATE INDEX IF NOT EXISTS idx_case_evidence_session ON memory_case_evidence(session_id,status);
+CREATE TABLE IF NOT EXISTS memory_case_comparisons (
+    case_id TEXT PRIMARY KEY,
+    fingerprint TEXT NOT NULL,
+    decision_json TEXT NOT NULL,
+    created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS memory_case_aliases (
+    alias_id TEXT PRIMARY KEY,
+    canonical_id TEXT NOT NULL,
+    reason TEXT NOT NULL,
+    created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS memory_case_publication_log (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    case_id TEXT NOT NULL,
+    submission_id TEXT NOT NULL,
+    fingerprint TEXT NOT NULL,
+    decision_json TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    UNIQUE(case_id,submission_id,fingerprint,decision_json)
+);
 CREATE INDEX IF NOT EXISTS idx_episodes_session ON memory_episodes(session_id, created_at);
 
 CREATE TABLE IF NOT EXISTS tasks (
@@ -282,6 +314,11 @@ def utc_now_iso() -> str:
 def _create_schema_and_seed(conn: sqlite3.Connection) -> None:
     """Idempotent: create tables, seed demo users, default norms and 3 default tasks if empty."""
     conn.executescript(SCHEMA_SQL)
+    # Preserve existing source provenance; never reactivate revoked evidence.
+    conn.execute("INSERT OR IGNORE INTO memory_case_evidence "
+                 "(submission_id,case_id,original_case_id,session_id,validation_json,status,created_at) "
+                 "SELECT submission_id,id,id,session_id,validation_json,"
+                 "CASE WHEN status='published' THEN 'active' ELSE 'revoked' END,created_at FROM memory_case_studies")
     # Safe idempotent migration for pre-existing DBs missing sessions or norm memory columns
     sess_cols = {r[1] for r in conn.execute("PRAGMA table_info(sessions)").fetchall()}
     if "user_id" not in sess_cols:
@@ -777,3 +814,4 @@ def init_db() -> None:
 
 def new_id(prefix: str) -> str:
     return f"{prefix}_{uuid.uuid4().hex[:10]}"
+

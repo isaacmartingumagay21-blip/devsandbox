@@ -4,7 +4,7 @@ import ast
 import json
 import uuid
 import re
-from typing import Dict, List
+from typing import Dict, List, Optional
 
 from fastapi import APIRouter, Depends, HTTPException
 
@@ -35,6 +35,7 @@ from app.schemas import (
     MemoryQueryRequest,
     NormPreviewRequest,
     SupervisorDecisionRequest,
+    KnowledgePublishDecision,
 )
 
 router = APIRouter(prefix="/api/enterprise", tags=["enterprise"])
@@ -454,11 +455,18 @@ def submit_supervisor_decision(
     return {"session_id": session_id, "supervisor_decision": req.decision, "supervisor_note": req.note.strip()}
 
 
+@router.post("/reports/{session_id}/consolidate-sop/preview")
+def preview_case_publication(session_id: str, _user: Dict = Depends(require_enterprise)) -> Dict:
+    require_report_access(session_id,_user)
+    from app.engine.memory_learning import preview_publication
+    try:return preview_publication(session_id)
+    except ValueError as exc:raise HTTPException(status_code=404,detail=str(exc))
+
 @router.post("/reports/{session_id}/consolidate-sop")
-def api_consolidate_sop(session_id: str, _user: Dict = Depends(require_enterprise)) -> Dict:
+def api_consolidate_sop(session_id: str, decision: Optional['KnowledgePublishDecision'] = None, _user: Dict = Depends(require_enterprise)) -> Dict:
     require_report_access(session_id, _user)
     try:
-        return consolidate_session_to_sop(session_id)
+        return consolidate_session_to_sop(session_id,decision.model_dump() if decision else None)
     except PermissionError as exc:
         raise HTTPException(status_code=409, detail=str(exc))
     except ValueError as exc:
@@ -512,3 +520,4 @@ def get_roi_telemetry(_user: Dict = Depends(require_enterprise)) -> Dict:
         "data_provenance_label": "当前账号名下任务的实训记录；模型费用按已返回用量和配置单价估算，未返回用量的请求单列。",
         "isolation_label": ISOLATION_LABEL,
     }
+

@@ -144,6 +144,9 @@ export default function EnterprisePortal({
     procedural_sops: [],
   });
   const [consolidatingSop, setConsolidatingSop] = useState(false);
+  const [publicationPreview, setPublicationPreview] = useState(null);
+  const [publicationAction, setPublicationAction] = useState("");
+  const [publicationReason, setPublicationReason] = useState("");
   const [knowledgeQuery, setKnowledgeQuery] = useState("");
   const [knowledgeResult, setKnowledgeResult] = useState(null);
   const [searchingKnowledge, setSearchingKnowledge] = useState(false);
@@ -404,9 +407,10 @@ export default function EnterprisePortal({
     if (!selectedSessionId || consolidatingSop) return;
     setConsolidatingSop(true);
     try {
-      const sop = await api.consolidateSessionSop(selectedSessionId);
-      onShowToast?.(`已沉淀团队 SOP：${sop.title}`, "success");
-      loadMetadata();
+      const preview = await api.previewSessionSop(selectedSessionId);
+      setPublicationPreview(preview);
+      setPublicationAction("");
+      setPublicationReason("");
     } catch (err) {
       onShowToast?.(err.message, "error");
     } finally {
@@ -414,7 +418,31 @@ export default function EnterprisePortal({
     }
   };
 
+  const handleConfirmPublication = async () => {
+    if (!selectedSessionId || !publicationPreview || consolidatingSop) return;
+    setConsolidatingSop(true);
+    try {
+      const decision = publicationPreview.requires_decision ? {
+        action: publicationAction,
+        reason: publicationReason.trim(),
+        target_case_ids: publicationPreview.candidates.filter(c => !c.same_verified_change && ["published", "needs_review"].includes(c.status)).map(c => c.case_id),
+        comparison_fingerprint: publicationPreview.fingerprint,
+      } : { action: "auto" };
+      const sop = await api.consolidateSessionSop(selectedSessionId, decision);
+      onShowToast?.(sop.comparison?.decision?.action === "merge_evidence" ? `已合并验证来源，共 ${sop.support_count} 条；未新增重复经验。` : `已发布团队经验：${sop.title}`, "success");
+      setPublicationPreview(null);
+      await loadMetadata();
+      await handleSelectReport(selectedSessionId);
+    } catch (err) {
+      setPublicationPreview(null);
+      onShowToast?.(err.message, "error");
+    } finally {
+      setConsolidatingSop(false);
+    }
+  };
+
   const handleSelectReport = async (sessionId) => {
+    setPublicationPreview(null);
     setSelectedSessionId(sessionId);
     try {
       const detail = await api.getReportDetail(sessionId);
@@ -427,6 +455,7 @@ export default function EnterprisePortal({
 
   const handleDecision = async (decision) => {
     if (!selectedSessionId) return;
+    setPublicationPreview(null);
     try {
       await api.submitDecision(selectedSessionId, decision, supervisorNote);
       onShowToast?.(
@@ -1374,10 +1403,38 @@ export default function EnterprisePortal({
                         disabled={consolidatingSop}
                         className="inline-flex items-center gap-1 rounded-lg border border-neutral-300 bg-white px-3.5 py-2 text-xs font-semibold text-neutral-800 transition-colors hover:bg-neutral-100 disabled:opacity-60"
                       >
-                        {consolidatingSop ? "沉淀中..." : "发布修复经验与 SOP"}
+                        {consolidatingSop ? "处理中..." : "比较并沉淀经验"}
                       </button>
                     )}
                   </div>
+                  {publicationPreview && <div className="mt-4 space-y-3 rounded-lg border border-blue-200 bg-blue-50/40 p-4 text-xs leading-6">
+                    <h4 className="text-sm font-semibold">发布前的新旧经验比较</h4>
+                    <p>{publicationPreview.recommendation === "merge_evidence" ? "已有相同业务约定、规范版本、验收脚本与代码结构的经验。此次只合并验证来源，保留一份经验与 SOP。" : publicationPreview.requires_decision ? "发现相关但不同的经验，不能自动判定谁更适用。请比较下列依据后明确取舍。" : "当前范围没有需要取舍的不同经验；发布结论仅适用于本任务已验证的范围。"}</p>
+                    <p>{publicationPreview.scope_note}</p>
+                    <p>{publicationPreview.old_failure_observed ? "本次存在旧版失败、新版通过的实测记录。" : "本会话没有旧版失败实测，初始代码仅供对照；不能将其描述为已证实的错误经验。"}</p>
+                    {publicationPreview.candidates.map(c => <details key={c.case_id} className="rounded border bg-white p-3" open={!c.same_verified_change && ["published", "needs_review"].includes(c.status)}>
+                      <summary className="cursor-pointer font-medium">{c.title} · {c.same_verified_change ? "相同变更" : "存在差异"} · {c.status}</summary>
+                      <p className="font-mono">{c.case_id}</p>
+                      <p>{c.differences.join("；") || "业务约定、规范版本、验收脚本及新旧代码结构一致。"}</p>
+                      <p>原规范：{c.old_norm_refs.join("、") || "未绑定规范"}；本次规范：{c.new_norm_refs.join("、") || "未绑定规范"}</p>
+                      <div className="grid gap-3 md:grid-cols-2">
+                        <div><strong>已有业务前提</strong><p>{c.old_goal}</p><pre className="whitespace-pre-wrap">{JSON.stringify(c.old_requirements, null, 2)}</pre><details><summary>接口与验收版本</summary><pre className="whitespace-pre-wrap">{JSON.stringify(c.old_interfaces, null, 2)}</pre><p className="break-all">验收脚本指纹：{c.old_harness_hash || "未保存"}</p></details><strong>已有实现</strong><pre className="max-h-64 overflow-auto whitespace-pre-wrap">{c.prior_implementation}</pre></div>
+                        <div><strong>本次业务前提</strong><p>{c.new_goal}</p><pre className="whitespace-pre-wrap">{JSON.stringify(c.new_requirements, null, 2)}</pre><details><summary>接口与验收版本</summary><pre className="whitespace-pre-wrap">{JSON.stringify(c.new_interfaces, null, 2)}</pre><p className="break-all">验收脚本指纹：{c.new_harness_hash || "未保存"}</p></details><strong>本次实现</strong><pre className="max-h-64 overflow-auto whitespace-pre-wrap">{publicationPreview.proposed_implementation}</pre></div>
+                      </div>
+                    </details>)}
+                    {publicationPreview.requires_decision && <div className="space-y-2">
+                      <select aria-label="经验取舍" value={publicationAction} onChange={e => setPublicationAction(e.target.value)} className="w-full rounded border p-2">
+                        <option value="">请选择取舍结论</option>
+                        <option value="coexist">保留并存：适用情景不同，或没有充分依据替代</option>
+                        <option value="supersede">替代上述不同经验：旧经验退出当前检索</option>
+                      </select>
+                      <textarea aria-label="取舍理由" value={publicationReason} onChange={e => setPublicationReason(e.target.value)} placeholder="至少10字，说明适用条件、验证依据，以及为何并存或替代。" className="w-full rounded border p-2" rows={3} maxLength={3000} />
+                    </div>}
+                    <div className="flex gap-2">
+                      <button type="button" disabled={consolidatingSop || !publicationPreview.current_validation_passed || (publicationPreview.requires_decision && (!publicationAction || publicationReason.trim().length < 10))} onClick={handleConfirmPublication} className="rounded bg-blue-600 px-3 py-2 font-semibold text-white disabled:opacity-50">{publicationPreview.recommendation === "merge_evidence" ? "确认合并验证来源" : "确认取舍并发布"}</button>
+                      <button type="button" onClick={() => setPublicationPreview(null)} className="rounded border px-3 py-2">取消</button>
+                    </div>
+                  </div>}
                 </div>
               </div>
             )}
@@ -1511,7 +1568,7 @@ export default function EnterprisePortal({
                       <h4 className="text-[15px] font-semibold text-neutral-900">{d.title}</h4>
                     </div>
                     <div className="flex items-center gap-2 text-xs tabular-nums text-neutral-600">
-                      <span>{d.origin === "public_reference_teaching" ? "展开业务情景、来源和代码" : `关联事件 ${d.source_episode_count} 次`}</span>
+                      <span>{d.origin === "public_reference_teaching" ? "展开业务情景、来源和代码" : d.origin === "approved_session" ? `有效验证来源 ${d.support_count} 条 · 旧版失败实测 ${d.old_failure_source_count} 条` : `关联事件 ${d.source_episode_count} 次`}</span>
                       <span>·</span>
                       <span className="font-medium text-emerald-700">
                         已帮 {d.helped_intern_count} 人次避坑
@@ -1529,8 +1586,10 @@ export default function EnterprisePortal({
                   </div>}
 
                   <div className="rounded-lg border border-neutral-200 bg-neutral-50 px-3.5 py-2.5 text-[13px] leading-relaxed text-neutral-800">
-                    <strong className="text-neutral-900">为什么被舍弃：</strong>
+                    <strong className="text-neutral-900">{d.origin === "approved_session" ? "本次变更依据：" : "为什么被舍弃："}</strong>
                     {d.why_abandoned}
+                    {d.publication_decision && <p className="mt-2"><strong>发布取舍：</strong>{({merge_evidence: "合并验证来源", coexist: "保留并存", supersede: "替代旧经验", new_case: "发布新案例", reactivate: "恢复有效来源"})[d.publication_decision.action] || d.publication_decision.action}；{d.publication_decision.reason}</p>}
+                    {(d.publication_history || []).length > 1 && <details className="mt-2"><summary className="cursor-pointer">查看历史取舍记录</summary>{d.publication_history.map((h, i) => <p key={i}>{h.created_at} · {({merge_evidence: "合并验证来源", coexist: "保留并存", supersede: "替代旧经验", new_case: "发布新案例", reactivate: "恢复有效来源"})[h.decision.action] || h.decision.action}：{h.decision.reason}</p>)}</details>}
                     <div className="mt-1.5 text-xs text-neutral-600">
                       跨模态依赖链路：
                       <span className="font-mono text-neutral-700">{d.relation_chain}</span>
@@ -1702,3 +1761,4 @@ export default function EnterprisePortal({
     </div>
   );
 }
+

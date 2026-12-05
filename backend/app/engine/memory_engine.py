@@ -205,12 +205,12 @@ def upsert_norm_with_consolidation(
         for target in targets:
             old_ref = f"{target['code']}@{target.get('version', 'v1.0')}"
             # Knowledge validated against a retired rule requires another review, not silent reuse.
-            from app.engine.memory_learning import invalidate_session_knowledge
-            for case in conn.execute("SELECT session_id,norm_refs_json FROM memory_case_studies WHERE status='published'").fetchall():
+            from app.engine.memory_learning import invalidate_case_knowledge
+            for case in conn.execute("SELECT id,session_id,norm_refs_json FROM memory_case_studies WHERE status='published'").fetchall():
                 if old_ref in json.loads(case['norm_refs_json']):
-                    invalidate_session_knowledge(conn, case['session_id'])
-                    conn.execute("UPDATE memory_case_studies SET status='needs_review' WHERE session_id=? AND status='withdrawn'", (case['session_id'],))
-                    conn.execute("UPDATE sessions SET supervisor_decision='pending', supervisor_submission_id='' WHERE id=?", (case['session_id'],))
+                    invalidate_case_knowledge(conn,case['id'],'needs_review')
+                    conn.execute("UPDATE sessions SET supervisor_decision='pending', supervisor_submission_id='' WHERE id IN "
+                                 "(SELECT session_id FROM memory_case_evidence WHERE case_id=?)",(case['id'],))
             edges = conn.execute("SELECT * FROM memory_relations WHERE target_type='norm' AND status='active' AND target_entity IN (?, ?)",
                                  (target['code'], old_ref)).fetchall()
             for edge in edges:
@@ -734,6 +734,9 @@ def detect_deprecated_code_patterns(
     with db_session() as conn:
         for row in conn.execute("SELECT * FROM memory_case_studies WHERE status='published' AND access_role='all'"):
             c = dict(row)
+            from app.engine.memory_learning import support_summary
+            if not support_summary(conn,c['id'])['old_failure_source_count']:
+                continue  # No observed old failure: do not call it a deprecated defect.
             new_lines = {line.strip() for line in c['replacement_code'].splitlines()}
             old_lines = [line.strip() for line in c['deprecated_code'].splitlines()
                          if line.strip() not in new_lines and len(line.strip()) >= 8
@@ -1031,6 +1034,13 @@ def get_memory_overview(role: str = "enterprise") -> Dict[str, Any]:
         episodes = [dict(r) for r in conn.execute("SELECT * FROM memory_episodes ORDER BY created_at DESC LIMIT 20").fetchall()]
         total_episodes = conn.execute("SELECT COUNT(*) FROM memory_episodes WHERE (?='enterprise' OR access_role='all')", (role,)).fetchone()[0]
         learned = [dict(r) for r in conn.execute("SELECT * FROM memory_case_studies WHERE status='published' AND (?='enterprise' OR access_role='all') ORDER BY updated_at DESC", (role,))]
+        from app.engine.memory_learning import support_summary
+        for c in learned:
+            c.update(support_summary(conn,c['id']))
+            decision=conn.execute('SELECT decision_json FROM memory_case_comparisons WHERE case_id=?',(c['id'],)).fetchone()
+            c['publication_decision']=json.loads(decision[0]) if decision else None
+            c['publication_history']=[{'decision':json.loads(r['decision_json']),'created_at':r['created_at']} for r in conn.execute(
+                'SELECT decision_json,created_at FROM memory_case_publication_log WHERE case_id=? ORDER BY id DESC LIMIT 8',(c['id'],))]
 
 
     if role != "enterprise":
@@ -1052,7 +1062,7 @@ def get_memory_overview(role: str = "enterprise") -> Dict[str, Any]:
     for c in learned:
         decisions.insert(0, {**c, "norm_citation": f"CASE:{c['id']}@v{c['version']}",
                              "incident_ref": c['id'], "superseded_norm": "", "linked_sop_id": c['sop_id'],
-                             "source_episode_count": 1, "helped_intern_count": 0, "origin": "approved_session"})
+                             "source_episode_count": c['support_count'], "helped_intern_count": 0, "origin": "approved_session"})
     for d in decisions:
         if d["id"] in CASE_BY_ID:
             d.update(teaching_metadata(CASE_BY_ID[d["id"]]))
@@ -1083,9 +1093,10 @@ def get_memory_overview(role: str = "enterprise") -> Dict[str, Any]:
     }
 
 
-def consolidate_session_to_sop(session_id: str) -> Dict[str, Any]:
+def consolidate_session_to_sop(session_id: str, decision=None) -> Dict[str, Any]:
     """Publish actual validated changes, evidence, graph links and a reproducible SOP."""
     from app.engine.memory_learning import publish_verified_case
-    return publish_verified_case(session_id)
+    return publish_verified_case(session_id,decision)
+
 
 
