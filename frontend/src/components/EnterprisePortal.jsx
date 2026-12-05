@@ -17,6 +17,7 @@ import { api } from "../api";
 import CertificateModal from "./CertificateModal";
 import { renderInlineCode } from "../utils/inlineCode";
 import WorkstationFlow from "./WorkstationFlow";
+import CustomLabWizard from "./CustomLabWizard";
 
 function cleanBadgeText(str) {
   return String(str || "")
@@ -105,6 +106,7 @@ export default function EnterprisePortal({
     'from candidate import calc_tiered_order\n\nassert calc_tiered_order(100.0, 20.0) == 80.0, "正常满减计算错误"\nassert calc_tiered_order(10.0, 50.0) == 0.0, "存在负实付资损漏洞！优惠后不能低于 0"\ntry:\n    calc_tiered_order(-5.0, 0.0)\n    raise AssertionError("负数订单金额应抛出 ValueError")\nexcept ValueError:\n    pass\n'
   );
   const [savingLab, setSavingLab] = useState(false);
+  const [customLabError, setCustomLabError] = useState("");
 
   // Task Config state
   const [selectedBaselineId, setSelectedBaselineId] = useState("anti_loss");
@@ -361,8 +363,10 @@ export default function EnterprisePortal({
   };
 
   const handleSaveCustomLab = async () => {
-    if (!customLabTitle.trim() || !customLabBrief.trim()) {
-      onShowToast?.("请填写自定义课题名称与不少于 10 字的业务需求说明。", "error");
+    if (savingLab) return;
+    setCustomLabError("");
+    if (!customLabTitle.trim() || customLabBrief.trim().length < 10) {
+      setCustomLabError("请填写自定义课题名称与不少于 10 字的业务需求说明。");
       return;
     }
     setSavingLab(true);
@@ -387,6 +391,7 @@ export default function EnterprisePortal({
         "success"
       );
     } catch (err) {
+      setCustomLabError(err.message || "课题保存失败，请检查后重试。");
       onShowToast?.(err.message, "error");
     } finally {
       setSavingLab(false);
@@ -437,8 +442,24 @@ export default function EnterprisePortal({
   const weightSum = Object.values(weights).reduce((a, b) => a + Number(b || 0), 0);
   const selectedCustomFile = customProjectFiles.find((f) => f.path === activeCustomFile) || customProjectFiles[0];
   const updateCustomFile = (patch) => {
+    setCustomLabError("");
     setCustomProjectFiles((prev) => prev.map((f) => f.path === activeCustomFile ? { ...f, ...patch } : f));
     if (activeCustomFile === customProjectFiles.find((f) => f.editable)?.path && patch.content !== undefined) setCustomLabStarter(patch.content);
+  };
+  const renameCustomFile = (value) => {
+    const path = value.trim().replace(/\\/g, "/");
+    if (!selectedCustomFile || !/^[A-Za-z_]\w*(?:\/[A-Za-z_]\w*)*\.py$/.test(path) || customProjectFiles.some((file) => file.path === path && file.path !== selectedCustomFile.path)) {
+      setCustomLabError("请输入不重复的 Python 模块路径，如 app/service.py。");
+      return false;
+    }
+    setCustomLabError("");
+    setCustomProjectFiles((prev) => prev.map((file) => file.path === selectedCustomFile.path ? { ...file, path } : file));
+    setActiveCustomFile(path);
+    return true;
+  };
+  const removeCustomFile = (path) => {
+    setCustomProjectFiles((prev) => prev.filter((file) => file.path !== path));
+    if (activeCustomFile === path) setActiveCustomFile(customProjectFiles.find((file) => file.path !== path)?.path || "");
   };
   const addCustomFile = () => {
     let n = 1;
@@ -567,153 +588,30 @@ export default function EnterprisePortal({
             </div>
 
             {publishMode === "custom_lab" ? (
-              <div className="mt-5 space-y-5">
-                <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-neutral-200 bg-neutral-50 px-4 py-2.5 text-xs">
-                  <span className="text-neutral-700">
-                    填写业务需求，组织项目文件并设置自动判卷用例；学生提交后系统会自动运行检查。
-                  </span>
-                  <button
-                    type="button"
-                    onClick={fillCustomLabSample}
-                    className="shrink-0 rounded-md border border-neutral-300 bg-white px-2.5 py-1 text-xs font-medium text-neutral-800 hover:bg-neutral-100"
-                  >
-                    填入示例自定义课题
-                  </button>
-                </div>
-
-                <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
-                  <div className="space-y-4 lg:col-span-5">
-                    <div>
-                      <label className="text-xs font-semibold text-neutral-800">
-                        自定义课题名称
-                      </label>
-                      <input
-                        type="text"
-                        value={customLabTitle}
-                        onChange={(e) => setCustomLabTitle(e.target.value)}
-                        placeholder="如：企业级订单阶梯满减防负实付计价接口"
-                        className="mt-1 w-full rounded-lg border border-neutral-300 px-3 py-2 text-xs text-neutral-900"
-                      />
-                    </div>
-                    <div>
-                      <label className="text-xs font-semibold text-neutral-800">
-                        研发阶段流水线形态（自适应 4/5 阶段）
-                      </label>
-                      <select
-                        value={customLabState}
-                        onChange={(e) => setCustomLabState(e.target.value)}
-                        className="mt-1 w-full rounded-lg border border-neutral-300 px-3 py-2 text-xs font-medium text-neutral-900"
-                      >
-                        <option value="unstarted">重构构建（从 0 到 1 需求澄清→架构→实现→压测→追问）</option>
-                        <option value="half_completed">增量开发（遗留解读→合规改造→安全压测→追问）</option>
-                        <option value="completed">故障排查（日志定位→最小修复→回归压测→追问）</option>
-                      </select>
-                    </div>
-                    <div>
-                      <label className="text-xs font-semibold text-neutral-800">
-                        工单业务需求说明（自动脱敏敏感信息）
-                      </label>
-                      <textarea
-                        rows={4}
-                        value={customLabBrief}
-                        onChange={(e) => setCustomLabBrief(e.target.value)}
-                        placeholder="描述实习生要完成的函数签名、业务规则、异常处理及边界要求..."
-                        className="mt-1 w-full rounded-lg border border-neutral-300 p-2.5 text-xs leading-relaxed text-neutral-900"
-                      />
-                    </div>
-                    <div>
-                      <label className="text-xs font-semibold text-neutral-800">
-                        线上告警日志或上下文（可选）
-                      </label>
-                      <textarea
-                        rows={3}
-                        value={customLabLogs}
-                        onChange={(e) => setCustomLabLogs(e.target.value)}
-                        placeholder="[WARN] 可贴入脱敏后的故障日志，供实习生第一步排障..."
-                        className="mt-1 w-full rounded-lg border border-neutral-300 p-2.5 font-mono text-xs leading-relaxed text-neutral-900"
-                      />
-                    </div>
-                  </div>
-
-                  <div className="space-y-4 lg:col-span-7">
-                    <label className="block text-xs font-semibold text-neutral-800">接口与验收约定（学生可见）
-                      <textarea rows={3} value={customContractNotes} onChange={(e) => setCustomContractNotes(e.target.value)} placeholder="说明输入、返回值、成功/失败行为及边界；请勿填写参考实现。未声明的约定由教师补充，助手不会自行编造。" className="mt-2 w-full rounded-lg border border-neutral-300 p-3 text-xs font-normal" />
-                    </label>
-                    <div>
-                      <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
-                        <div>
-                          <label className="text-xs font-semibold text-neutral-800">项目文件</label>
-                          <p className="mt-0.5 text-[11px] text-neutral-500">所有项目源码均向学生开放修改；验收脚本单独保管。接口入口仅用于兼容单文件提交。</p>
-                        </div>
-                        <div className="flex gap-2">
-                          <label className="cursor-pointer rounded-md border border-neutral-300 bg-white px-2.5 py-1.5 text-xs font-medium hover:bg-neutral-50">
-                            导入 .py 文件
-                            <input type="file" accept=".py,text/x-python" multiple className="hidden" onChange={(e) => { importCustomFiles(e.target.files); e.target.value = ""; }} />
-                          </label>
-                          <label className="cursor-pointer rounded-md border border-neutral-300 bg-white px-2.5 py-1.5 text-xs font-medium hover:bg-neutral-50">
-                            导入项目文件夹
-                            <input type="file" accept=".py,text/x-python" multiple webkitdirectory="" directory="" className="hidden" onChange={(e) => { importCustomFiles(e.target.files); e.target.value = ""; }} />
-                          </label>
-                          <button type="button" onClick={addCustomFile} className="rounded-md border border-neutral-300 bg-white px-2.5 py-1.5 text-xs font-medium hover:bg-neutral-50">+ 新增模块</button>
-                        </div>
-                      </div>
-                      <div className="overflow-hidden rounded-lg border border-neutral-300">
-                        <div className="flex flex-wrap content-start gap-1.5 border-b border-neutral-200 bg-neutral-50 p-2">
-                          {customProjectFiles.map((f) => (
-                            <div key={f.path} className={`flex items-center gap-1 rounded-md border px-2 py-1 ${activeCustomFile === f.path ? "border-neutral-800 bg-white" : "border-neutral-200 bg-white"}`}>
-                              <button type="button" onClick={() => setActiveCustomFile(f.path)} className="max-w-36 truncate font-mono text-[11px]">{f.path}</button>
-                              <button type="button" onClick={() => setCustomProjectFiles((prev) => prev.map((item) => item.path === f.path ? { ...item, editable: true } : { ...item, editable: false }))} className={`rounded px-1 py-0.5 text-[10px] ${f.editable ? "bg-emerald-100 text-emerald-800" : "bg-neutral-200 text-neutral-600"}`}>{f.editable ? "接口入口" : "项目源码"}</button>
-                              {customProjectFiles.length > 1 && <button type="button" aria-label={`删除 ${f.path}`} onClick={() => { setCustomProjectFiles((prev) => prev.filter((item) => item.path !== f.path)); if (activeCustomFile === f.path) setActiveCustomFile(customProjectFiles.find((item) => item.path !== f.path)?.path || ""); }} className="px-1 text-neutral-400 hover:text-red-600">×</button>}
-                            </div>
-                          ))}
-                        </div>
-                        {selectedCustomFile && <div className="bg-neutral-950">
-                          <div className="border-b border-neutral-800 px-3 py-2 font-mono text-[11px] text-neutral-400"><input key={selectedCustomFile.path} defaultValue={selectedCustomFile.path} aria-label="项目文件路径" className="w-full rounded bg-neutral-800 px-2 py-1 text-neutral-100" onBlur={(e) => {
-                            const path = e.target.value.trim().replace(/\\/g, "/");
-                            if (!/^[A-Za-z_]\w*(?:\/[A-Za-z_]\w*)*\.py$/.test(path) || customProjectFiles.some((f) => f.path === path && f.path !== selectedCustomFile.path)) { e.target.value = selectedCustomFile.path; onShowToast?.("请输入不重复的 Python 模块路径，如 app/service.py", "error"); return; }
-                            setCustomProjectFiles((prev) => prev.map((f) => f.path === selectedCustomFile.path ? { ...f, path } : f)); setActiveCustomFile(path);
-                          }} /></div>
-                          <textarea rows={10} value={selectedCustomFile.content} onChange={(e) => updateCustomFile({ content: e.target.value })}  className={`w-full p-3 font-mono text-xs leading-relaxed text-neutral-100 bg-neutral-950`} />
-                        </div>}
-                      </div>
-                    </div>
-                    <div>
-                      <div className="mb-1 flex items-center justify-between text-xs">
-                        <label className="font-semibold text-neutral-800">
-                          自动判卷测试用例（<span className="font-mono">custom_tests.py</span>）
-                        </label>
-                        <button type="button" onClick={generateCustomTests} className="rounded-md border border-neutral-300 bg-white px-2 py-1 text-xs font-medium hover:bg-neutral-50">根据项目代码生成测试草稿</button>
-                      </div>
-                      <textarea
-                        rows={8}
-                        value={customLabTests}
-                        onChange={(e) => setCustomLabTests(e.target.value)}
-                        className="w-full rounded-lg border border-neutral-300 bg-neutral-950 p-3 font-mono text-xs leading-relaxed text-emerald-300"
-                      />
-                      <p className="mt-1 text-[11px] text-neutral-500">草稿会检查模块可导入和公开接口存在；请结合业务需求补充输入值与预期结果。</p>
-                    </div>
-                  </div>
-                </div>
-
-                <div className="flex items-center justify-end gap-3 border-t border-neutral-200 pt-4">
-                  <button
-                    type="button"
-                    onClick={() => setPublishMode("template")}
-                    className="rounded-lg border border-neutral-300 bg-white px-4 py-2 text-xs font-medium text-neutral-700 hover:bg-neutral-50"
-                  >
-                    返回选用课题
-                  </button>
-                  <button
-                    type="button"
-                    onClick={handleSaveCustomLab}
-                    disabled={savingLab}
-                    className="inline-flex items-center gap-1.5 rounded-lg bg-neutral-900 px-5 py-2.5 text-xs font-semibold text-white transition-colors hover:bg-neutral-800 disabled:opacity-60"
-                  >
-                    <PlusCircle className="h-4 w-4" strokeWidth={1.6} />
-                    {savingLab ? "检验入库中..." : "保存自定义课题并前往生成口令"}
-                  </button>
-                </div>
-              </div>
+              <CustomLabWizard
+                draft={{ title: customLabTitle, state: customLabState, brief: customLabBrief, logs: customLabLogs, contractNotes: customContractNotes, files: customProjectFiles, tests: customLabTests }}
+                onChange={(field, value) => {
+                  setCustomLabError("");
+                  ({ title: setCustomLabTitle, state: setCustomLabState, brief: setCustomLabBrief, logs: setCustomLabLogs, contractNotes: setCustomContractNotes, tests: setCustomLabTests })[field](value);
+                }}
+                activeFile={selectedCustomFile}
+                onSelectFile={setActiveCustomFile}
+                onFileChange={updateCustomFile}
+                onRenameFile={renameCustomFile}
+                onSetEntry={(path) => {
+                  setCustomLabError("");
+                  setCustomProjectFiles((prev) => prev.map((file) => ({ ...file, editable: file.path === path })));
+                }}
+                onRemoveFile={removeCustomFile}
+                onAddFile={addCustomFile}
+                onImportFiles={importCustomFiles}
+                onGenerateTests={generateCustomTests}
+                onFillSample={fillCustomLabSample}
+                onSave={handleSaveCustomLab}
+                onCancel={() => setPublishMode("template")}
+                saving={savingLab}
+                saveError={customLabError}
+              />
             ) : (
               <>
                 <div className="mt-4 flex flex-wrap items-center justify-end gap-1.5">
