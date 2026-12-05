@@ -633,7 +633,12 @@ def query_layered_memory(
         "latency_ms": latency_ms,
     }
     result = attach_source_evidence(result, role, graph_ids)
-    if any(not item.get('evidence_verified') for item in result['matched_items']):
+    verified_relations = {e['source_id'] for e in result['evidence'] if e['kind']=='relation' and e['verbatim_support']}
+    invalid_graph = any(source_id not in verified_relations for source_id in graph_ids)
+    if invalid_graph:
+        graph_paths = [path for path, source_id in zip(graph_paths, graph_ids) if source_id in verified_relations]
+        result['graph_paths'] = graph_paths
+    if invalid_graph or any(not item.get('evidence_verified') for item in result['matched_items']):
         # A source ID alone is insufficient: do not render failed citations.
         result['matched_items'] = [item for item in result['matched_items'] if item.get('evidence_verified')]
         result['evidence'] = [e for e in result['evidence'] if e['verbatim_support']]
