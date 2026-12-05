@@ -103,6 +103,14 @@ def test_private_tasks_materials_reports_and_costs_are_scoped(roles):
     assert client.get("/api/enterprise/roi-telemetry", headers=other_teacher).json()["local_checks_count"] == 0
 
 
+def test_combined_fact_questions_return_all_requested_sections_without_model(roles, monkeypatch):
+    client, student, _, _, _ = roles
+    _, _, url = task_and_session(roles)
+    monkeypatch.setattr(agents, "call_chat_json", lambda *a, **k: pytest.fail("known facts must not be reclassified by a model"))
+    reply = client.post(url + "/chat", headers=student, json={"message": "请确认并发数、初始库存和失败返回约定。"}).json()["pm_reply"]["reply"]
+    assert "30" in reply and "10" in reply and "False" in reply and "code=409" in reply
+
+
 def test_evidence_changes_revoke_approval_and_missing_materials_block_it(roles):
     client, student, _, teacher, _ = roles
     _, session, url = task_and_session(roles)

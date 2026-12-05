@@ -83,7 +83,8 @@ def pm_chat_reply(
     implementation = any(k in text for k in implementation_terms)
     res = None
     # An exam has no model-generated coaching path, including during an outage.
-    if mode != "exam" and not implementation and section == "all":
+    if (mode != "exam" and not implementation and section == "all"
+            and not any(k in text for k in interface_terms + requirement_terms)):
         res = call_chat_json(
             "你只负责将需求澄清问题分类，不能生成答案、代码、接口约定或修改任何事实。输出json。",
             f"问题：{user_message}\n仅返回 {{\"section\": \"goal|interfaces|requirements|all|implementation\"}}，section必须选其中一个。",

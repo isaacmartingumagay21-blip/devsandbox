@@ -135,7 +135,7 @@
     }
   ],
   "regression_suite": {
-    "tests": 38,
+    "tests": 39,
     "result": "passed",
     "scope": "isolated database; live AI semantic grading not exhaustively evaluated"
   }
