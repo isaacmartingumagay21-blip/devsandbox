@@ -571,6 +571,35 @@ def query_layered_memory(
             })
 
     # Deduplicate citations
+    from app.engine.hybrid_retrieval import search as hybrid_search, render_item
+    hybrid = hybrid_search(original_query, role, route, lexical_query=query)
+    candidates = hybrid['results']
+    candidate_order = {c['doc']['source_id']: index for index, c in enumerate(candidates)}
+    # The established route remains the precision anchor. Hybrid ranking changes
+    # ordering inside its selected evidence set; it never floods a good answer
+    # with every semantic neighbour.
+    matched_items.sort(key=lambda item: candidate_order.get(item['source_id'], len(candidates)))
+    if not matched_items and not graph_paths and hybrid['vector_status'] == 'ready' and candidates:
+        best = candidates[0]
+        runner_up = max((c['cosine'] for c in candidates[1:]), default=0.)
+        if best['cosine'] >= .65 and best['cosine']-runner_up >= .05:
+            item = render_item(best['doc'])
+            matched_items = [item]
+            citations.append(item['citation'])
+    # Open-ended questions without a recognized topic/source need semantic
+    # support; do not substitute a generic 'interface'/'database' policy.
+    generic_terms = {'订单','优惠','SQL','sql','日志','手机号','脱敏','变更','更新','版本','规范','规则'}
+    specific = bool(_detect_topics(query)) or any(
+        keyword not in generic_terms and keyword.lower() in original_query.lower()
+        for case in CASE_BY_ID.values() for keyword in case['keywords'])
+    named_source = any(len(str(item.get('code','')))>3 and str(item['code']).lower() in original_query.lower()
+                       for item in matched_items)
+    named_source = named_source or any(len(r['source_entity'])>=4 and r['source_entity'].lower() in original_query.lower()
+                                       for r in visible_relations)
+    low_confidence = hybrid['vector_status']=='ready' and not (specific or named_source) and (
+        not candidates or max(c['cosine'] for c in candidates)<.58)
+    if low_confidence:
+        matched_items, graph_paths, graph_ids, citations = [], [], [], []
     if unsupported_subject(original_query, matched_items, graph_paths):
         matched_items, graph_paths, graph_ids, citations = [], [], [], []
     unique_citations = list(dict.fromkeys(citations))
@@ -600,9 +629,19 @@ def query_layered_memory(
         "graph_paths": graph_paths,
         "citations": unique_citations,
         "answer_summary": answer_summary,
+        "retrieval": {key: hybrid[key] for key in ('method','vector_status','corpus_size','model')},
         "latency_ms": latency_ms,
     }
     result = attach_source_evidence(result, role, graph_ids)
+    if any(not item.get('evidence_verified') for item in result['matched_items']):
+        # A source ID alone is insufficient: do not render failed citations.
+        result['matched_items'] = [item for item in result['matched_items'] if item.get('evidence_verified')]
+        result['evidence'] = [e for e in result['evidence'] if e['verbatim_support']]
+        result['citations'] = list(dict.fromkeys(e['citation'] for e in result['evidence']))
+        parts = ['多跳影响链路：'+'；'.join(graph_paths[:3])] if graph_paths else []
+        parts.extend(f"{item['citation']} 《{item['title']}》：{item['content']}" for item in result['matched_items'][:3])
+        result['answer_summary'] = '\n'.join(parts) or '未找到通过引用校验的可见证据，请补充问题或资料。'
+        result['citation_integrity'] = bool(result['evidence'])
     for item in result["matched_items"]:
         source_id = item.get("source_id", "").split(":", 1)[-1]
         if source_id in CASE_BY_ID:
