@@ -15,6 +15,7 @@ from typing import Any, Dict, List, Optional, Set, Tuple
 from app.database import db_session, new_id, utc_now_iso
 from app.engine.sanitizer import sanitize_text
 from app.engine.memory_evidence import attach_source_evidence
+from app.engine.query_expansion import expand_query, infer_intent, unsupported_subject
 from app.data.knowledge_cases import CASE_BY_ID, teaching_metadata
 
 TOPIC_LABELS: Dict[str, str] = {
@@ -49,7 +50,7 @@ TOPIC_PATTERNS: Dict[str, Tuple[str, ...]] = {
     "rate_limit_refund": ("限流", "滑动窗口", "429", "退款", "拆封", "eng-02", "eng-03"),
 }
 
-STOP_WORDS = {"允许", "必须", "当前", "是否", "能不能", "到底", "有关", "对应", "哪次", "相关", "处理", "用于", "怎么", "如何", "什么", "哪些", "为什么", "按照", "以及", "现在", "旧版", "新版", "要求", "规范", "标准"}
+STOP_WORDS = {"允许", "必须", "当前", "是否", "能不能", "到底", "有关", "对应", "哪次", "相关", "处理", "用于", "怎么", "如何", "什么", "哪些", "为什么", "按照", "以及", "现在", "旧版", "新版", "要求", "规范", "标准", "手机", "the", "is", "was", "what", "why", "how", "do", "i", "in", "with", "and", "of", "to", "a", "an", "it", "for"}
 
 
 def _bump_version(version_str: str) -> str:
@@ -73,6 +74,7 @@ def _extract_terms(text: str) -> List[str]:
     raw_tokens = re.findall(r"[A-Za-z0-9_.\-/]+|[\u4e00-\u9fff]{2,6}", (text or ""))
     terms: List[str] = []
     for tok in raw_tokens:
+        tok = tok.lower()
         if len(tok) < 2 or tok in STOP_WORDS:
             continue
         terms.append(tok.lower())
@@ -286,7 +288,10 @@ def query_layered_memory(
 ) -> Dict[str, Any]:
     """Routed three-layer memory query with RBAC role filtering & mandatory [CODE@version] citations."""
     t0 = time.perf_counter()
-    route = _route_query(query, query_type)
+    original_query = query
+    query = expand_query(query)
+    inferred = infer_intent(original_query, query)
+    route = (inferred or _route_query(original_query, query_type)) if query_type == 'auto' else _route_query(original_query, query_type)
     terms = _extract_terms(query)
     is_enterprise = role == "enterprise"
 
@@ -551,6 +556,8 @@ def query_layered_memory(
                                   "code": ep['id'], "title": ep['event_type'], "content": ep['why_abandoned'], "citation": cite})
 
     # Deduplicate citations
+    if unsupported_subject(original_query, matched_items, graph_paths):
+        matched_items, graph_paths, graph_ids, citations = [], [], [], []
     unique_citations = list(dict.fromkeys(citations))
     if blocked_restricted_count > 0 and not matched_items:
         answer_summary = (
@@ -569,7 +576,8 @@ def query_layered_memory(
 
     latency_ms = round((time.perf_counter() - t0) * 1000.0, 2)
     result = {
-        "query": query,
+        "query": original_query,
+        "expanded_query": query,
         "role": role,
         "route": route,
         "blocked_restricted_count": blocked_restricted_count,
@@ -1020,3 +1028,5 @@ def consolidate_session_to_sop(session_id: str) -> Dict[str, Any]:
     """Publish actual validated changes, evidence, graph links and a reproducible SOP."""
     from app.engine.memory_learning import publish_verified_case
     return publish_verified_case(session_id)
+
+
