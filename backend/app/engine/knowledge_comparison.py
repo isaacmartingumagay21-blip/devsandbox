@@ -13,7 +13,16 @@ def normalized_code(code):
         try:return ast.dump(ast.parse(text),include_attributes=False)
         except SyntaxError:return 'unparsed:'+text.strip()
     if len(blocks)>1:
-        return [(blocks[i].strip(),tree(blocks[i+1])) for i in range(1,len(blocks),2)]
+        # The workspace serializer may wrap a submission which already contains
+        # the same file banner. Join repeated sections rather than treating an
+        # empty outer wrapper as another implementation. Preserve executable
+        # prefix code, so an embedded comment cannot hide an earlier statement.
+        grouped={}
+        if tree(blocks[0])!=tree(''):
+            grouped['candidate.py']=[blocks[0]]
+        for i in range(1,len(blocks),2):
+            grouped.setdefault(blocks[i].strip(),[]).append(blocks[i+1])
+        return [(path,tree('\n'.join(parts))) for path,parts in grouped.items()]
     return [('candidate.py',tree(code or ''))]
 
 def contract_for(conn,session_id,lab_id,refs):

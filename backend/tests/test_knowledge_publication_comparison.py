@@ -81,7 +81,7 @@ def decision(plan, action='coexist'):
 def test_cross_session_ast_dedup_and_independent_revocation(scope):
     first,_=session(scope,old_failure=True)
     a=publish_verified_case(first)
-    second,_=session(scope,code='# ---- candidate.py ----\n'+FIXED.replace('    return','\n    # only formatting\n    return'))
+    second,_=session(scope,code='# --- candidate.py ---\n# ---- candidate.py ----\n'+FIXED.replace('    return','\n    # only formatting\n    return'))
     preview=preview_publication(second)
     assert preview['recommendation']=='merge_evidence'
     assert not preview['old_failure_observed']
