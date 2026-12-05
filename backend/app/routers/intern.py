@@ -29,6 +29,7 @@ from app.engine.memory_engine import (
 from app.engine.sandbox import run_isolated_harness
 from app.engine.memory_learning import invalidate_session_knowledge
 from app.engine.training_workstations import build_workstations, evidence_package
+from app.engine.question_context import question_context
 from app.engine.scoring import (
     persist_assessment,
     compute_score_delta,
@@ -799,21 +800,27 @@ def api_generate_targeted_qa(session_id: str, current_user: Dict = Depends(requi
     lab = get_lab_by_id(row["lab_id"])
     if not lab:
         raise HTTPException(status_code=404, detail=f"未找到实验靶场: {row['lab_id']}")
-    diff_text = compute_unified_diff(lab["starter_code"], row["current_code"])
+    existing = json.loads(row["qa_questions_json"] or "[]")
+    if existing:
+        return {"questions": existing, "offline_fallback": all(q.get("generation_source") == "evidence_rule_fallback" for q in existing),
+                "reused_current_set": True, "telemetry": get_session_telemetry(session_id)}
+    diff_text = bundle["subs"][0]["diff_text"]
     qa_res = generate_targeted_questions(
         session_id=session_id,
         lab=lab,
         current_code=row["current_code"],
         diff_text=diff_text,
         budget_cny=float(row["budget_cny"]),
+        question_context=question_context(bundle),
     )
     with db_session() as conn:
         conn.execute(
-            "UPDATE sessions SET qa_questions_json = ?, updated_at = ? WHERE id = ?",
-            (json.dumps(qa_res["questions"], ensure_ascii=False), utc_now_iso(), session_id),
+            "UPDATE sessions SET qa_questions_json = ?, updated_at = ? WHERE id = ? AND qa_questions_json = ?",
+            (json.dumps(qa_res["questions"], ensure_ascii=False), utc_now_iso(), session_id, row["qa_questions_json"]),
         )
+        saved = json.loads(conn.execute("SELECT qa_questions_json FROM sessions WHERE id=?", (session_id,)).fetchone()[0])
     return {
-        "questions": qa_res["questions"],
+        "questions": saved,
         "offline_fallback": qa_res["offline_fallback"],
         "telemetry": get_session_telemetry(session_id),
     }
@@ -859,6 +866,7 @@ def api_submit_targeted_qa(
     latest_sub = subs[0]
     agent_review = json.loads(latest_sub["agent_review_json"])
     final_stage_name = lab["pipeline_stages"][-1]
+    agent_review["qa_evaluation"] = eval_res
     stage_scores = agent_review.get("stage_scores", {})
     stage_scores[final_stage_name] = eval_res["understanding_score"]
     agent_review["stage_scores"] = stage_scores

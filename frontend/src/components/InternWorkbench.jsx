@@ -1528,6 +1528,7 @@ export default function InternWorkbench({
                   <p className="font-medium leading-relaxed text-neutral-900">
                     {renderInlineCode(qaQuestions[qaActiveIdx].question)}
                   </p>
+                  {qaQuestions[qaActiveIdx].focus && <div className="mt-3 border-t border-neutral-200 pt-3 text-xs leading-6 text-neutral-600"><p>核心关注：{qaQuestions[qaActiveIdx].focus}</p><p>选题依据：{qaQuestions[qaActiveIdx].selection_reason}</p><p>代码位置：{qaQuestions[qaActiveIdx].file_path} 第 {qaQuestions[qaActiveIdx].file_line} 行</p>{qaQuestions[qaActiveIdx].generation_source === "evidence_rule_fallback" && <p className="text-amber-700">当前使用基于业务规则与代码证据的降级追问。</p>}</div>}
                 </div>
 
                 <textarea
@@ -1540,7 +1541,7 @@ export default function InternWorkbench({
                     }))
                   }
                   onPaste={() => setPasteCount((c) => c + 1)}
-                  placeholder="解释实现原理、事务/限流取舍与异常边界处理"
+                  placeholder="结合本题的业务输入、关键代码和预期结果解释原因，并给出验证依据"
                   className="w-full rounded-lg border border-neutral-300 p-3 text-xs focus:border-neutral-900 focus:outline-none"
                 />
 
