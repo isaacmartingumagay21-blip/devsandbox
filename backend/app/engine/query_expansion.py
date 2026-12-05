@@ -6,7 +6,7 @@ query for audit. New domains require vocabulary review and separate evaluation.
 import re
 
 GROUPS = (
-    (("领券", "抢券", "抢购", "最后一张券", "促销券", "优惠券", "coupon", "竞态", "先读余量", "先读剩余数"),
+    (("领券", "抢券", "抢购", "最后一张券", "营销券", "促销券", "优惠券", "coupon", "竞态", "先读余量", "先读剩余数"),
      "并发 超卖 库存 先查后扣"),
     (("字符串插值", "字符串连接", "绑定变量", "占位符", "查询字符串", "查单服务", "查单语句", "数据库语句", "string interpolation", "bound parameters", "order queries"),
      "SQL 注入 参数化 f-string"),
@@ -31,6 +31,8 @@ def expand_query(query):
 
 def infer_intent(original, expanded):
     low=original.lower()
+    if any(x in low for x in ('废止', '旧版')) and not any(x in low for x in ('改用', '替代', '新代码', '新写法')):
+        return None
     # Preserve explicit historical dates/version questions and graph questions.
     if any(x in low for x in ('2024','2025','去年','何时','什么时候','关联','依赖','影响','属于什么域')):
         return None
