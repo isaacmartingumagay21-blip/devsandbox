@@ -63,6 +63,12 @@ class SupervisorDecisionRequest(BaseModel):
     decision: str  # approved | rejected
     note: str = ""
 
+class KnowledgePublishDecision(BaseModel):
+    action: str = Field(default='auto',pattern='^(auto|coexist|supersede)$')
+    target_case_ids: List[str] = Field(default_factory=list,max_length=12)
+    reason: str = Field(default='',max_length=3000)
+    comparison_fingerprint: str = ''
+
 
 class StartSessionRequest(BaseModel):
     task_id: str
@@ -116,3 +122,4 @@ class CreateCustomLabRequest(BaseModel):
     reference_code: str = ""
     contract_notes: str = Field(default="", max_length=5000)
     required_symbols: Optional[List[str]] = None
+

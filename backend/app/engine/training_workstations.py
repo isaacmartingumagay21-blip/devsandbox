@@ -59,7 +59,8 @@ def build_workstations(session_id):
             _event(conn, session_id, "Q-01", "understanding_reviewed", latest["id"], {"evaluation_hash": digest(qa), "score": qa.get("understanding_score"), "offline": bool(qa.get("offline_fallback"))})
         for ep in conn.execute("SELECT id,rule_code FROM memory_episodes WHERE session_id=? AND event_type='supervisor_review'", (session_id,)):
             _event(conn, session_id, "human", "supervisor_review", ep["id"], {"decision": ep["rule_code"]})
-        cases = [dict(r) for r in conn.execute("SELECT id,submission_id,status,sop_id FROM memory_case_studies WHERE session_id=?", (session_id,))]
+        cases = [dict(r) for r in conn.execute("SELECT c.id,e.submission_id,c.status,c.sop_id,e.status AS evidence_status "
+                                             "FROM memory_case_evidence e JOIN memory_case_studies c ON c.id=e.case_id WHERE e.session_id=?",(session_id,))]
         for c in cases:
             _event(conn, session_id, "D-01", "knowledge_publication_state", c["id"], {"submission_id": c["submission_id"], "status": c["status"], "sop_id": c["sop_id"]})
         references_ok = all(conn.execute("SELECT 1 FROM enterprise_norms WHERE id=?", (ref["id"],)).fetchone() for ref in spec["norm_refs"])
@@ -97,3 +98,4 @@ def evidence_package(session_id):
               "status": "reviewed" if all(state["completeness"].values()) else "draft",
               "scope": "实训交付与能力复核材料；不代表已上线的生产技能或正式职业资质。"}
     return {**packet, "content_sha256": digest(packet)}
+
