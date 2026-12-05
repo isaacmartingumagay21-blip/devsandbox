@@ -15,6 +15,7 @@ from typing import Any, Dict, List, Optional, Set, Tuple
 from app.database import db_session, new_id, utc_now_iso
 from app.engine.sanitizer import sanitize_text
 from app.engine.memory_evidence import attach_source_evidence
+from app.engine.query_expansion import expand_query, infer_intent, unsupported_subject
 from app.data.knowledge_cases import CASE_BY_ID, teaching_metadata
 
 TOPIC_LABELS: Dict[str, str] = {
@@ -49,7 +50,7 @@ TOPIC_PATTERNS: Dict[str, Tuple[str, ...]] = {
     "rate_limit_refund": ("限流", "滑动窗口", "429", "退款", "拆封", "eng-02", "eng-03"),
 }
 
-STOP_WORDS = {"允许", "必须", "当前", "是否", "能不能", "到底", "有关", "对应", "哪次", "相关", "处理", "用于", "怎么", "如何", "什么", "哪些", "为什么", "按照", "以及", "现在", "旧版", "新版", "要求", "规范", "标准"}
+STOP_WORDS = {"允许", "必须", "当前", "是否", "能不能", "到底", "有关", "对应", "哪次", "相关", "处理", "用于", "怎么", "如何", "什么", "哪些", "为什么", "按照", "以及", "现在", "旧版", "新版", "要求", "规范", "标准", "手机", "the", "is", "was", "what", "why", "how", "do", "i", "in", "with", "and", "of", "to", "a", "an", "it", "for"}
 
 
 def _bump_version(version_str: str) -> str:
@@ -73,6 +74,7 @@ def _extract_terms(text: str) -> List[str]:
     raw_tokens = re.findall(r"[A-Za-z0-9_.\-/]+|[\u4e00-\u9fff]{2,6}", (text or ""))
     terms: List[str] = []
     for tok in raw_tokens:
+        tok = tok.lower()
         if len(tok) < 2 or tok in STOP_WORDS:
             continue
         terms.append(tok.lower())
@@ -286,7 +288,10 @@ def query_layered_memory(
 ) -> Dict[str, Any]:
     """Routed three-layer memory query with RBAC role filtering & mandatory [CODE@version] citations."""
     t0 = time.perf_counter()
-    route = _route_query(query, query_type)
+    original_query = query
+    query = expand_query(query)
+    inferred = infer_intent(original_query, query)
+    route = (inferred or _route_query(original_query, query_type)) if query_type == 'auto' else _route_query(original_query, query_type)
     terms = _extract_terms(query)
     is_enterprise = role == "enterprise"
 
@@ -364,29 +369,6 @@ def query_layered_memory(
                     }
                 )
 
-    # Teaching examples are useful on ordinary searches too, but remain visibly
-    # separate from mandatory company norms and verified learner publications.
-    if route not in ("decision_evolution", "procedural_sop"):
-        teaching_hits = []
-        for d in visible_decisions:
-            case = CASE_BY_ID.get(d["id"])
-            if not case:
-                continue
-            keyword_score = sum(3 for keyword in case["keywords"] + [case["code_symbol"].split("::")[-1]] if keyword.lower() in query.lower())
-            if keyword_score == 0:
-                continue
-            teaching_hits.append((keyword_score, d, case))
-        teaching_hits.sort(key=lambda item: item[0], reverse=True)
-        for _, d, case in reversed(teaching_hits[:2]):
-            cite = f"[{d['norm_citation']} · 依据 {d['incident_ref']}]"
-            citations.append(cite)
-            matched_items.insert(0, {
-                "source_id": f"decision:{d['id']}", "layer": "公开资料教学案例（非考核规范）",
-                "code": d["norm_citation"], "version": "v1.0", "status": "teaching",
-                "title": d["title"], "content": f"弃用原因：{d['why_abandoned']}\n现行替代写法：\n{d['replacement_code']}",
-                "citation": cite, **teaching_metadata(case),
-            })
-
     if route in ("episodic_history", "active_norms"):
         pool = visible_norms if route == "episodic_history" else [n for n in visible_norms if n.get("status", "active") == "active"]
         scored: List[Tuple[int, Dict[str, Any]]] = []
@@ -428,9 +410,13 @@ def query_layered_memory(
             adj.setdefault(r["source_entity"], []).append(r)
 
         seeds: List[str] = []
+        # An explicit entity (file/function/incident) is stronger than incidental
+        # words such as 'order', 'rule' or 'restore'. Traverse outward from it.
+        exact_entities = {r['source_entity'] for r in visible_relations
+                          if len(r['source_entity']) >= 4 and r['source_entity'].lower() in original_query.lower()}
         for r in visible_relations:
             ent = r["source_entity"]
-            if any(t in ent.lower() or t in r["target_entity"].lower() or t in r["source_ref"].lower() for t in terms):
+            if ent in exact_entities or (not exact_entities and any(t in ent.lower() or t in r["target_entity"].lower() or t in r["source_ref"].lower() for t in terms)):
                 if ent not in seeds:
                     seeds.append(ent)
 
@@ -550,7 +536,72 @@ def query_layered_memory(
             matched_items.append({"source_id": f"episode:{ep['id']}", "layer": "情景事件",
                                   "code": ep['id'], "title": ep['event_type'], "content": ep['why_abandoned'], "citation": cite})
 
+    # Answer the requested source type first. A current company norm or an
+    # incident chain must not be prefixed with optional generic teaching cases.
+    # Directly named teaching functions remain available, as do teaching-only
+    # questions when no authoritative result was found.
+    if route not in ('decision_evolution', 'procedural_sop'):
+        teaching_hits = []
+        for d in visible_decisions:
+            case = CASE_BY_ID.get(d['id'])
+            if not case:
+                continue
+            symbol = case['code_symbol'].split('::')[-1].lower()
+            explicit = case['code_symbol'].lower() in original_query.lower() or bool(
+                re.search(r'(?<![a-z0-9_])' + re.escape(symbol) + r'(?![a-z0-9_])', original_query.lower()))
+            # Broad words shared with company policies are not evidence that a
+            # different teaching scenario answers this question.
+            generic = {'订单', '优惠', 'SQL', 'sql', '日志', '手机号', '脱敏', '变更', '更新', '版本', '规范', '规则'}
+            distinctive = any(keyword not in generic and keyword.lower() in original_query.lower()
+                              for keyword in case['keywords'])
+            if (matched_items or graph_paths) and not (explicit or distinctive):
+                continue
+            score = sum(3 for keyword in case['keywords'] + [symbol] if keyword.lower() in query.lower())
+            if score:
+                teaching_hits.append((score, d, case))
+        teaching_hits.sort(key=lambda item: item[0], reverse=True)
+        for _, d, case in reversed(teaching_hits[:2]):
+            cite = f"[{d['norm_citation']} · 依据 {d['incident_ref']}]"
+            citations.append(cite)
+            matched_items.insert(0, {
+                'source_id': f"decision:{d['id']}", 'layer': '公开资料教学案例（非考核规范）',
+                'code': d['norm_citation'], 'version': 'v1.0', 'status': 'teaching',
+                'title': d['title'], 'content': f"弃用原因：{d['why_abandoned']}\n现行替代写法：\n{d['replacement_code']}",
+                'citation': cite, **teaching_metadata(case),
+            })
+
     # Deduplicate citations
+    from app.engine.hybrid_retrieval import search as hybrid_search, render_item
+    hybrid = hybrid_search(original_query, role, route, lexical_query=query)
+    candidates = hybrid['results']
+    candidate_order = {c['doc']['source_id']: index for index, c in enumerate(candidates)}
+    # The established route remains the precision anchor. Hybrid ranking changes
+    # ordering inside its selected evidence set; it never floods a good answer
+    # with every semantic neighbour.
+    matched_items.sort(key=lambda item: candidate_order.get(item['source_id'], len(candidates)))
+    if not matched_items and not graph_paths and hybrid['vector_status'] == 'ready' and candidates:
+        best = candidates[0]
+        runner_up = max((c['cosine'] for c in candidates[1:]), default=0.)
+        if best['cosine'] >= .65 and best['cosine']-runner_up >= .05:
+            item = render_item(best['doc'])
+            matched_items = [item]
+            citations.append(item['citation'])
+    # Open-ended questions without a recognized topic/source need semantic
+    # support; do not substitute a generic 'interface'/'database' policy.
+    generic_terms = {'订单','优惠','SQL','sql','日志','手机号','脱敏','变更','更新','版本','规范','规则'}
+    specific = bool(_detect_topics(query)) or any(
+        keyword not in generic_terms and keyword.lower() in original_query.lower()
+        for case in CASE_BY_ID.values() for keyword in case['keywords'])
+    named_source = any(len(str(item.get('code','')))>3 and str(item['code']).lower() in original_query.lower()
+                       for item in matched_items)
+    named_source = named_source or any(len(r['source_entity'])>=4 and r['source_entity'].lower() in original_query.lower()
+                                       for r in visible_relations)
+    low_confidence = hybrid['vector_status']=='ready' and not (specific or named_source) and (
+        not candidates or max(c['cosine'] for c in candidates)<.58)
+    if low_confidence:
+        matched_items, graph_paths, graph_ids, citations = [], [], [], []
+    if unsupported_subject(original_query, matched_items, graph_paths):
+        matched_items, graph_paths, graph_ids, citations = [], [], [], []
     unique_citations = list(dict.fromkeys(citations))
     if blocked_restricted_count > 0 and not matched_items:
         answer_summary = (
@@ -569,7 +620,8 @@ def query_layered_memory(
 
     latency_ms = round((time.perf_counter() - t0) * 1000.0, 2)
     result = {
-        "query": query,
+        "query": original_query,
+        "expanded_query": query,
         "role": role,
         "route": route,
         "blocked_restricted_count": blocked_restricted_count,
@@ -577,9 +629,24 @@ def query_layered_memory(
         "graph_paths": graph_paths,
         "citations": unique_citations,
         "answer_summary": answer_summary,
+        "retrieval": {key: hybrid[key] for key in ('method','vector_status','corpus_size','model')},
         "latency_ms": latency_ms,
     }
     result = attach_source_evidence(result, role, graph_ids)
+    verified_relations = {e['source_id'] for e in result['evidence'] if e['kind']=='relation' and e['verbatim_support']}
+    invalid_graph = any(source_id not in verified_relations for source_id in graph_ids)
+    if invalid_graph:
+        graph_paths = [path for path, source_id in zip(graph_paths, graph_ids) if source_id in verified_relations]
+        result['graph_paths'] = graph_paths
+    if invalid_graph or any(not item.get('evidence_verified') for item in result['matched_items']):
+        # A source ID alone is insufficient: do not render failed citations.
+        result['matched_items'] = [item for item in result['matched_items'] if item.get('evidence_verified')]
+        result['evidence'] = [e for e in result['evidence'] if e['verbatim_support']]
+        result['citations'] = list(dict.fromkeys(e['citation'] for e in result['evidence']))
+        parts = ['多跳影响链路：'+'；'.join(graph_paths[:3])] if graph_paths else []
+        parts.extend(f"{item['citation']} 《{item['title']}》：{item['content']}" for item in result['matched_items'][:3])
+        result['answer_summary'] = '\n'.join(parts) or '未找到通过引用校验的可见证据，请补充问题或资料。'
+        result['citation_integrity'] = bool(result['evidence'])
     for item in result["matched_items"]:
         source_id = item.get("source_id", "").split(":", 1)[-1]
         if source_id in CASE_BY_ID:
@@ -1020,3 +1087,5 @@ def consolidate_session_to_sop(session_id: str) -> Dict[str, Any]:
     """Publish actual validated changes, evidence, graph links and a reproducible SOP."""
     from app.engine.memory_learning import publish_verified_case
     return publish_verified_case(session_id)
+
+
