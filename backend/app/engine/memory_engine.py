@@ -369,29 +369,6 @@ def query_layered_memory(
                     }
                 )
 
-    # Teaching examples are useful on ordinary searches too, but remain visibly
-    # separate from mandatory company norms and verified learner publications.
-    if route not in ("decision_evolution", "procedural_sop"):
-        teaching_hits = []
-        for d in visible_decisions:
-            case = CASE_BY_ID.get(d["id"])
-            if not case:
-                continue
-            keyword_score = sum(3 for keyword in case["keywords"] + [case["code_symbol"].split("::")[-1]] if keyword.lower() in query.lower())
-            if keyword_score == 0:
-                continue
-            teaching_hits.append((keyword_score, d, case))
-        teaching_hits.sort(key=lambda item: item[0], reverse=True)
-        for _, d, case in reversed(teaching_hits[:2]):
-            cite = f"[{d['norm_citation']} · 依据 {d['incident_ref']}]"
-            citations.append(cite)
-            matched_items.insert(0, {
-                "source_id": f"decision:{d['id']}", "layer": "公开资料教学案例（非考核规范）",
-                "code": d["norm_citation"], "version": "v1.0", "status": "teaching",
-                "title": d["title"], "content": f"弃用原因：{d['why_abandoned']}\n现行替代写法：\n{d['replacement_code']}",
-                "citation": cite, **teaching_metadata(case),
-            })
-
     if route in ("episodic_history", "active_norms"):
         pool = visible_norms if route == "episodic_history" else [n for n in visible_norms if n.get("status", "active") == "active"]
         scored: List[Tuple[int, Dict[str, Any]]] = []
@@ -433,9 +410,13 @@ def query_layered_memory(
             adj.setdefault(r["source_entity"], []).append(r)
 
         seeds: List[str] = []
+        # An explicit entity (file/function/incident) is stronger than incidental
+        # words such as 'order', 'rule' or 'restore'. Traverse outward from it.
+        exact_entities = {r['source_entity'] for r in visible_relations
+                          if len(r['source_entity']) >= 4 and r['source_entity'].lower() in original_query.lower()}
         for r in visible_relations:
             ent = r["source_entity"]
-            if any(t in ent.lower() or t in r["target_entity"].lower() or t in r["source_ref"].lower() for t in terms):
+            if ent in exact_entities or (not exact_entities and any(t in ent.lower() or t in r["target_entity"].lower() or t in r["source_ref"].lower() for t in terms)):
                 if ent not in seeds:
                     seeds.append(ent)
 
@@ -554,6 +535,40 @@ def query_layered_memory(
             citations.append(cite)
             matched_items.append({"source_id": f"episode:{ep['id']}", "layer": "情景事件",
                                   "code": ep['id'], "title": ep['event_type'], "content": ep['why_abandoned'], "citation": cite})
+
+    # Answer the requested source type first. A current company norm or an
+    # incident chain must not be prefixed with optional generic teaching cases.
+    # Directly named teaching functions remain available, as do teaching-only
+    # questions when no authoritative result was found.
+    if route not in ('decision_evolution', 'procedural_sop'):
+        teaching_hits = []
+        for d in visible_decisions:
+            case = CASE_BY_ID.get(d['id'])
+            if not case:
+                continue
+            symbol = case['code_symbol'].split('::')[-1].lower()
+            explicit = case['code_symbol'].lower() in original_query.lower() or bool(
+                re.search(r'(?<![a-z0-9_])' + re.escape(symbol) + r'(?![a-z0-9_])', original_query.lower()))
+            # Broad words shared with company policies are not evidence that a
+            # different teaching scenario answers this question.
+            generic = {'订单', '优惠', 'SQL', 'sql', '日志', '手机号', '脱敏', '变更', '更新', '版本', '规范', '规则'}
+            distinctive = any(keyword not in generic and keyword.lower() in original_query.lower()
+                              for keyword in case['keywords'])
+            if (matched_items or graph_paths) and not (explicit or distinctive):
+                continue
+            score = sum(3 for keyword in case['keywords'] + [symbol] if keyword.lower() in query.lower())
+            if score:
+                teaching_hits.append((score, d, case))
+        teaching_hits.sort(key=lambda item: item[0], reverse=True)
+        for _, d, case in reversed(teaching_hits[:2]):
+            cite = f"[{d['norm_citation']} · 依据 {d['incident_ref']}]"
+            citations.append(cite)
+            matched_items.insert(0, {
+                'source_id': f"decision:{d['id']}", 'layer': '公开资料教学案例（非考核规范）',
+                'code': d['norm_citation'], 'version': 'v1.0', 'status': 'teaching',
+                'title': d['title'], 'content': f"弃用原因：{d['why_abandoned']}\n现行替代写法：\n{d['replacement_code']}",
+                'citation': cite, **teaching_metadata(case),
+            })
 
     # Deduplicate citations
     if unsupported_subject(original_query, matched_items, graph_paths):
