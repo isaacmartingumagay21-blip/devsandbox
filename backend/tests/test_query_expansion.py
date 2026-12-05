@@ -39,3 +39,22 @@ def test_alias_boundaries_and_role_filter():
         codes=[item['code'] for item in result['matched_items']]
         assert ('INTERNAL-DB-01' in codes)==(role=='enterprise')
 
+def test_sql_policy_does_not_pick_other_order_teaching_scenarios():
+    init_db()
+    result=query_layered_memory('SQL 查询拼接 f-string 是否允许用于内部订单接口？')
+    ids=[item['source_id'] for item in result['matched_items']]
+    assert 'norm:norm_cwe-89' in ids
+    assert 'decision:dec_teach_ownership' not in ids
+    assert 'decision:dec_teach_sort_allowlist' not in ids
+
+def test_explicit_function_does_not_seed_unrelated_graphs():
+    init_db()
+    result=query_layered_memory('app/policy_service.py::RefundPolicyService 所属业务域关联哪些规范？')
+    assert result['graph_paths']
+    assert not any('teaching/' in path for path in result['graph_paths'])
+
+def test_historical_retirement_keeps_history_route():
+    init_db()
+    result=query_layered_memory('早期营销券查询扣减约定为何被废止？')
+    assert result['route']=='episodic_history'
+
