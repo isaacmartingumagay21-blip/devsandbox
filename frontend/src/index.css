@@ -48,6 +48,7 @@
 .product-ui input:not([type="checkbox"]):not([type="range"]):not([type="radio"]),
 .product-ui select { min-height: 42px; }
 .product-ui input[type="checkbox"], .product-ui input[type="range"] { accent-color: #2563eb; }
+.product-ui input[type="checkbox"] { width: 16px; height: 16px; flex-shrink: 0; }
 .product-ui input[type="radio"] { width: 16px; height: 16px; flex-shrink: 0; accent-color: #2563eb; }
 .product-ui textarea { line-height: 1.8; }
 .product-ui button.bg-neutral-900:enabled, .product-ui button.bg-slate-900:enabled { background-color: #2563eb; }
