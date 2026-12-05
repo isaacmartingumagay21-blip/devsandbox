@@ -740,6 +740,9 @@ def _create_schema_and_seed(conn: sqlite3.Connection) -> None:
     conn.execute("INSERT OR IGNORE INTO task_memberships(user_id,task_id,joined_at) "
                  "SELECT user_id,task_id,MIN(created_at) FROM sessions WHERE user_id<>'' GROUP BY user_id,task_id")
 
+    from app.data.knowledge_cases import seed_knowledge_cases
+    seed_knowledge_cases(conn, now)
+
 
 def get_connection() -> sqlite3.Connection:
     DB_PATH.parent.mkdir(parents=True, exist_ok=True)

@@ -85,6 +85,8 @@ export default function EnterprisePortal({
   const [publishMode, setPublishMode] = useState("template"); // template | custom_lab
   const [showAcceptanceSettings, setShowAcceptanceSettings] = useState(false);
   const [showAddNorm, setShowAddNorm] = useState(false);
+  const [knowledgeSearch, setKnowledgeSearch] = useState("");
+  const [knowledgeOrigin, setKnowledgeOrigin] = useState("all");
   const [baselines, setBaselines] = useState([]);
   const [norms, setNorms] = useState([]);
 
@@ -1396,6 +1398,9 @@ export default function EnterprisePortal({
                 <p className="mt-1 text-xs leading-relaxed text-neutral-600">
                   提交与终审保存为原始事件；最新提交验证通过且主管批准后，可发布经过脱敏的修复案例、关系链与操作 SOP。新提交或撤销批准会停止复用旧经验。
                 </p>
+                <p className="mt-2 text-xs leading-relaxed text-neutral-600">
+                  另含 {memoryOverview.pipeline_funnel?.teaching_cases_count || 0} 条公开资料教学案例，配有来源、代码与验证场景。预置案例会在数据库重建后重新加载；实际提交和主管签批仍需持久数据库保存。
+                </p>
               </div>
               <span className="rounded-md border border-neutral-200 bg-neutral-50 px-3 py-1 text-xs text-neutral-700 tabular-nums">
                 额外 API 调用：
@@ -1473,18 +1478,28 @@ export default function EnterprisePortal({
               <span className="text-xs text-neutral-600">同一经验的三层演化视图</span>
             </div>
 
+            <div className="flex flex-wrap items-center gap-2">
+              <input aria-label="筛选知识案例" placeholder="按标题或业务关键词筛选，例如：配送、回调、缓存" value={knowledgeSearch} onChange={(e) => setKnowledgeSearch(e.target.value)} className="min-w-[200px] flex-1 rounded-lg border border-neutral-300 px-3 py-2 text-sm" />
+              <select aria-label="案例来源" value={knowledgeOrigin} onChange={(e) => setKnowledgeOrigin(e.target.value)} className="rounded-lg border border-neutral-300 bg-white px-3 py-2 text-sm">
+                <option value="all">全部来源</option>
+                <option value="public_reference_teaching">公开资料教学案例</option>
+                <option value="approved_session">已审核会话成果</option>
+                <option value="demo_seed">原有预置示例</option>
+              </select>
+            </div>
+
             <div className="space-y-3.5">
-              {(memoryOverview.decision_evolutions || []).map((d) => (
-                <div
+              {(memoryOverview.decision_evolutions || []).filter((d) => (knowledgeOrigin === "all" || d.origin === knowledgeOrigin) && (!knowledgeSearch.trim() || `${d.title} ${d.why_abandoned} ${d.scenario || ""} ${d.business_rule || ""}`.toLowerCase().includes(knowledgeSearch.trim().toLowerCase()))).map((d) => (
+                <details
                   key={d.id}
                   className="rounded-xl border border-neutral-200 bg-white p-5 space-y-3"
                 >
-                  <div className="flex flex-wrap items-center justify-between gap-2">
+                  <summary className="flex cursor-pointer flex-wrap items-center justify-between gap-2">
                     <div className="flex flex-wrap items-center gap-2">
                       <span className="rounded bg-neutral-900 px-2.5 py-0.5 font-mono text-xs font-medium text-white">
                         {d.norm_citation}
                       </span>
-                      <span className="text-xs text-neutral-600">{d.origin === "approved_session" ? "真实会话 · 已审核发布" : "预置示例经验"}</span>
+                      <span className="text-xs text-neutral-600">{d.origin === "approved_session" ? "会话成果 · 已审核发布" : d.origin === "public_reference_teaching" ? "公开资料 · 教学改编" : "预置示例经验"}</span>
                       {d.superseded_norm && (
                         <span className="rounded border border-neutral-200 bg-neutral-50 px-2.5 py-0.5 text-xs text-neutral-700">
                           替代 <span className="font-mono font-medium">{d.superseded_norm}</span>
@@ -1496,13 +1511,22 @@ export default function EnterprisePortal({
                       <h4 className="text-[15px] font-semibold text-neutral-900">{d.title}</h4>
                     </div>
                     <div className="flex items-center gap-2 text-xs tabular-nums text-neutral-600">
-                      <span>关联事件 {d.source_episode_count} 次</span>
+                      <span>{d.origin === "public_reference_teaching" ? "展开业务情景、来源和代码" : `关联事件 ${d.source_episode_count} 次`}</span>
                       <span>·</span>
                       <span className="font-medium text-emerald-700">
                         已帮 {d.helped_intern_count} 人次避坑
                       </span>
                     </div>
-                  </div>
+                  </summary>
+
+                  {d.origin === "public_reference_teaching" && <div className="space-y-2 rounded-lg border border-blue-100 bg-blue-50/40 p-3 text-xs leading-6 text-neutral-700">
+                    <p><strong>本案例业务约定：</strong>{d.business_rule}</p>
+                    <p><strong>适用边界：</strong>{d.applicability}</p>
+                    <p>{d.validation_scope}</p>
+                    <p><strong>验证场景：</strong>{(d.validation_examples || []).join("；")}</p>
+                    {(d.sources || []).map((source) => <p key={source.url}><a href={source.url} target="_blank" rel="noreferrer" className="text-blue-700 underline">{source.title}</a>：{source.principle}</p>)}
+                    <p>情景、工单数字和教学代码由本项目编写；参考资料提供工程原理，不代表真实企业事故或强制考核要求。</p>
+                  </div>}
 
                   <div className="rounded-lg border border-neutral-200 bg-neutral-50 px-3.5 py-2.5 text-[13px] leading-relaxed text-neutral-800">
                     <strong className="text-neutral-900">为什么被舍弃：</strong>
@@ -1524,13 +1548,15 @@ export default function EnterprisePortal({
                     </div>
                     <div className="space-y-1.5">
                       <div className="text-xs font-medium text-emerald-700">
-                        已验证实现（复用时需重新验证）
+                        {d.origin === "public_reference_teaching" ? "改进教学实现（复用前需重新验证）" : "已验证实现（复用时需重新验证）"}
                       </div>
                       <pre className="overflow-x-auto rounded-lg border border-emerald-200 bg-emerald-50/40 p-3 font-mono text-xs leading-relaxed text-neutral-900">
                         {d.replacement_code}
                       </pre>
                     </div>
                   </div>
+
+                  {(d.discussion_questions || []).length > 0 && <div className="rounded-lg bg-neutral-50 p-3 text-xs leading-6"><strong>理解讨论：</strong>{d.discussion_questions.map((question, index) => <p key={index}>{index + 1}. {question}</p>)}</div>}
 
                   {(d.sop_steps || []).length > 0 && (
                     <details className="rounded-lg border border-neutral-200 bg-neutral-50 px-3.5 py-2.5 text-xs">
@@ -1546,7 +1572,7 @@ export default function EnterprisePortal({
                       </div>
                     </details>
                   )}
-                </div>
+                </details>
               ))}
             </div>
           </div>
@@ -1563,7 +1589,9 @@ export default function EnterprisePortal({
               <div className="max-h-[460px] space-y-2.5 overflow-y-auto pr-1">
                 {(memoryOverview.recent_episodes || []).map((ep) => {
                   const typeLabel =
-                    ep.event_type === "verified_fix"
+                    ep.event_type === "teaching_case"
+                      ? "教学情景（非真实事故）"
+                      : ep.event_type === "verified_fix"
                       ? "压测修复通过"
                       : ep.event_type === "submission_defect"
                       ? "压测缺陷拦截"

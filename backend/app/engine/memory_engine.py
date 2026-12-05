@@ -15,6 +15,7 @@ from typing import Any, Dict, List, Optional, Set, Tuple
 from app.database import db_session, new_id, utc_now_iso
 from app.engine.sanitizer import sanitize_text
 from app.engine.memory_evidence import attach_source_evidence
+from app.data.knowledge_cases import CASE_BY_ID, teaching_metadata
 
 TOPIC_LABELS: Dict[str, str] = {
     "concurrency_stock": "高并发原子事务与锁控制",
@@ -325,6 +326,9 @@ def query_layered_memory(
         scored_dec: List[Tuple[int, Dict[str, Any]]] = []
         q_topics = _detect_topics(query)
         for d in visible_decisions:
+            teaching = CASE_BY_ID.get(d["id"])
+            if teaching and not _matches_teaching(teaching, query):
+                continue
             blob = (
                 f"{d['topic']} {d['title']} {d['code_symbol']} {d['deprecated_pattern_desc']} "
                 f"{d['why_abandoned']} {d['incident_ref']} {d['norm_citation']} {d['deprecated_code']} {d['replacement_code']}"
@@ -359,6 +363,29 @@ def query_layered_memory(
                         "citation": cite,
                     }
                 )
+
+    # Teaching examples are useful on ordinary searches too, but remain visibly
+    # separate from mandatory company norms and verified learner publications.
+    if route not in ("decision_evolution", "procedural_sop"):
+        teaching_hits = []
+        for d in visible_decisions:
+            case = CASE_BY_ID.get(d["id"])
+            if not case:
+                continue
+            keyword_score = sum(3 for keyword in case["keywords"] + [case["code_symbol"].split("::")[-1]] if keyword.lower() in query.lower())
+            if keyword_score == 0:
+                continue
+            teaching_hits.append((keyword_score, d, case))
+        teaching_hits.sort(key=lambda item: item[0], reverse=True)
+        for _, d, case in reversed(teaching_hits[:2]):
+            cite = f"[{d['norm_citation']} · 依据 {d['incident_ref']}]"
+            citations.append(cite)
+            matched_items.insert(0, {
+                "source_id": f"decision:{d['id']}", "layer": "公开资料教学案例（非考核规范）",
+                "code": d["norm_citation"], "version": "v1.0", "status": "teaching",
+                "title": d["title"], "content": f"弃用原因：{d['why_abandoned']}\n现行替代写法：\n{d['replacement_code']}",
+                "citation": cite, **teaching_metadata(case),
+            })
 
     if route in ("episodic_history", "active_norms"):
         pool = visible_norms if route == "episodic_history" else [n for n in visible_norms if n.get("status", "active") == "active"]
@@ -450,6 +477,9 @@ def query_layered_memory(
     if route == "procedural_sop" or (not matched_items and not graph_paths and visible_sops):
         scored_sops: List[Tuple[int, Dict[str, Any]]] = []
         for s in visible_sops:
+            teaching = CASE_BY_ID.get(s["id"].replace("sop_", "dec_", 1))
+            if teaching and not _matches_teaching(teaching, query):
+                continue
             steps = json.loads(s["steps_json"] or "[]")
             blob = f"{s['title']} {s['domain']} {' '.join(steps)}".lower()
             sc = sum(1 for t in terms if t in blob)
@@ -504,6 +534,9 @@ def query_layered_memory(
         relevant_eps = []
         episode_topics = _detect_topics(query)
         for ep in episodes:
+            teaching = CASE_BY_ID.get("dec_" + ep["topic"])
+            if teaching and not _matches_teaching(teaching, query):
+                continue
             if episode_topics and ep['topic'] not in episode_topics:
                 continue
             blob = f"{ep['why_abandoned']} {ep['rule_code']} {ep['session_id']} {ep['actor']}".lower()
@@ -547,8 +580,19 @@ def query_layered_memory(
         "latency_ms": latency_ms,
     }
     result = attach_source_evidence(result, role, graph_ids)
+    for item in result["matched_items"]:
+        source_id = item.get("source_id", "").split(":", 1)[-1]
+        if source_id in CASE_BY_ID:
+            item.update(teaching_metadata(CASE_BY_ID[source_id]))
     result["latency_ms"] = round((time.perf_counter() - t0) * 1000.0, 2)
     return result
+
+
+def _matches_teaching(case, query):
+    # Avoid matching unrelated questions through generic bigrams in long SOPs,
+    # e.g. 光合作用 versus 有副作用的写操作.
+    terms = case["keywords"] + [case["code_symbol"].split("::")[-1]]
+    return any(term.lower() in query.lower() for term in terms)
 
 
 def _check_ast_sql_injection(code: str) -> bool:
@@ -943,7 +987,10 @@ def get_memory_overview(role: str = "enterprise") -> Dict[str, Any]:
                              "incident_ref": c['id'], "superseded_norm": "", "linked_sop_id": c['sop_id'],
                              "source_episode_count": 1, "helped_intern_count": 0, "origin": "approved_session"})
     for d in decisions:
-        d.setdefault("origin", "demo_seed")
+        if d["id"] in CASE_BY_ID:
+            d.update(teaching_metadata(CASE_BY_ID[d["id"]]))
+        else:
+            d.setdefault("origin", "demo_seed")
         sop_obj = sops_by_id.get(d.get("linked_sop_id", ""), {})
         d["sop_title"] = sop_obj.get("title", "")
         d["sop_steps"] = sop_obj.get("steps", [])
@@ -956,6 +1003,7 @@ def get_memory_overview(role: str = "enterprise") -> Dict[str, Any]:
         "sops_count": len(sops),
         "helped_interns_total": sum(int(d.get("helped_intern_count", 0)) for d in decisions),
         "external_api_calls": 0,
+        "teaching_cases_count": sum(d["origin"] == "public_reference_teaching" for d in decisions),
     }
 
     return {
