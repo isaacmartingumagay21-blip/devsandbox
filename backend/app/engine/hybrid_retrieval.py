@@ -5,6 +5,7 @@ requests never download models. Every index is built from currently visible,
 eligible sources, so revocations/edits change its fingerprint immediately.
 """
 from collections import Counter
+from concurrent.futures import ThreadPoolExecutor
 from functools import lru_cache
 import hashlib
 import json
@@ -20,6 +21,8 @@ from app.engine.memory_evidence import build_memory_corpus
 MODEL = 'BAAI/bge-small-zh-v1.5'
 _lock = threading.RLock()
 _indexes = {}
+_pending = {}
+_workers = ThreadPoolExecutor(max_workers=1, thread_name_prefix='retrieval-index')
 STOP = {'the','what','how','why','is','a','an','to','and','in','of','for','with',
         '什么','怎么','如何','为什么','是否','哪些','相关','规范','要求','当前'}
 
@@ -67,49 +70,68 @@ def _eligible(role, route):
         result.append(doc)
     return result
 
-def _index(docs, use_vectors):
+def _build_dense(docs, index, key):
+    ready = dict(index)
+    try:
+        import numpy as np
+        model=encoder()
+        texts=[];owners=[]
+        for i,doc in enumerate(docs):
+            for chunk in _chunks(doc):texts.append(chunk);owners.append(i)
+        hashes=[hashlib.sha256((MODEL+'\n'+text).encode()).hexdigest() for text in texts]
+        with db_session() as conn:
+            conn.execute('CREATE TABLE IF NOT EXISTS retrieval_vectors (hash TEXT PRIMARY KEY, vector BLOB NOT NULL)')
+            cached={r[0]:r[1] for r in conn.execute('SELECT hash,vector FROM retrieval_vectors')}
+        missing=list(dict.fromkeys(h for h in hashes if h not in cached))
+        mapping=dict(zip(hashes,texts))
+        if missing:
+            values=list(model.passage_embed([mapping[h] for h in missing],batch_size=16))
+            fresh={h:np.asarray(v,dtype=np.float32).tobytes() for h,v in zip(missing,values)}
+            with db_session() as conn:
+                conn.executemany('INSERT OR REPLACE INTO retrieval_vectors VALUES (?,?)',fresh.items())
+            cached.update(fresh)
+        matrix=np.stack([np.frombuffer(cached[h],dtype=np.float32) for h in hashes]) if hashes else np.empty((0,512))
+        matrix=matrix/np.maximum(np.linalg.norm(matrix,axis=1,keepdims=True),1e-9)
+        ready.update(vectors=matrix,owners=owners,vector_status='ready')
+    except Exception as exc:
+        ready['vector_status']='unavailable:'+type(exc).__name__
+    finally:
+        with _lock:
+            _indexes[key]=ready
+            _pending.pop(key,None)
+    return ready
+
+def _index(docs, use_vectors, wait=False):
     # Hash full current contents including role-filtered source IDs and status.
     signature = hashlib.sha256(json.dumps([(d['source_id'],d['search_text'],d['status']) for d in docs],
                                ensure_ascii=False).encode()).hexdigest()
     key=(signature,use_vectors,os.getenv('RETRIEVAL_MODEL_DIR',''))
     with _lock:
-        if key in _indexes:
-            return _indexes[key]
+        index=_indexes.get(key)
+    if index is None:
         bags=[Counter(tokens(d['search_text'])) for d in docs]
         df=Counter(t for bag in bags for t in bag)
         index={'bags':bags,'df':df,'avglen':sum(map(lambda b:sum(b.values()),bags))/max(1,len(bags)),
                'vectors':None,'owners':[],'vector_status':'disabled'}
         if use_vectors:
-            try:
-                import numpy as np
-                model=encoder()
-                texts=[];owners=[]
-                for i,doc in enumerate(docs):
-                    for chunk in _chunks(doc):texts.append(chunk);owners.append(i)
-                hashes=[hashlib.sha256((MODEL+'\n'+text).encode()).hexdigest() for text in texts]
-                # Cache vectors in the same protected DB as the source, with no
-                # text copy. Old hashes are never searched after source changes.
-                with db_session() as conn:
-                    conn.execute('CREATE TABLE IF NOT EXISTS retrieval_vectors (hash TEXT PRIMARY KEY, vector BLOB NOT NULL)')
-                    cached={r[0]:r[1] for r in conn.execute('SELECT hash,vector FROM retrieval_vectors')}
-                missing=list(dict.fromkeys(h for h in hashes if h not in cached))
-                mapping=dict(zip(hashes,texts))
-                if missing:
-                    values=list(model.passage_embed([mapping[h] for h in missing],batch_size=16))
-                    fresh={h:np.asarray(v,dtype=np.float32).tobytes() for h,v in zip(missing,values)}
-                    with db_session() as conn:
-                        conn.executemany('INSERT OR REPLACE INTO retrieval_vectors VALUES (?,?)',fresh.items())
-                    cached.update(fresh)
-                matrix=np.stack([np.frombuffer(cached[h],dtype=np.float32) for h in hashes]) if hashes else np.empty((0,512))
-                matrix=matrix/np.maximum(np.linalg.norm(matrix,axis=1,keepdims=True),1e-9)
-                index.update(vectors=matrix,owners=owners,vector_status='ready')
-            except Exception as exc:
-                index['vector_status']='unavailable:'+type(exc).__name__
-        if len(_indexes)>=2:_indexes.pop(next(iter(_indexes)))
-        # Provisioning changes require restart (or explicit cache reset).
-        # Cache the lexical index even on degradation to avoid re-tokenizing it.
-        _indexes[key]=index
-        return index
+            directory=os.getenv('RETRIEVAL_MODEL_DIR','').strip()
+            index['vector_status']='warming' if directory and Path(directory).is_dir() else 'unavailable:RuntimeError'
+        with _lock:
+            if len(_indexes)>=4:_indexes.pop(next(iter(_indexes)))
+            _indexes[key]=index
+    future=None
+    with _lock:
+        if index['vector_status']=='warming':
+            future=_pending.get(key)
+            if future is None and len(_pending)<2:
+                future=_workers.submit(_build_dense,docs,index,key)
+                _pending[key]=future
+    # Only an explicit administrator/startup test may wait. Requests return
+    # BM25 while warming; no lock is held across inference or future.result().
+    return future.result() if wait and future else index
+
+def warm(role='intern', route='active_norms', wait=False):
+    return _index(_eligible(role,route),True,wait=wait)['vector_status']
 
 def search(query, role='intern', route='active_norms', limit=5, lexical_query=None):
     docs=_eligible(role,route)
