@@ -21,6 +21,10 @@ from app.routers import auth, demo, enterprise, intern, learning
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     init_db()
+    if os.getenv('RETRIEVAL_WARMUP','0') == '1':
+        from app.engine.hybrid_retrieval import _eligible, _index
+        for role in ('intern','enterprise'):
+            _index(_eligible(role,'active_norms'),True)
     yield
 
 
@@ -89,3 +93,5 @@ if __name__ == "__main__":
             reload=True,
             reload_dirs=[str(BACKEND_DIR)],
         )
+
+
