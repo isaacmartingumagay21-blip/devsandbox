@@ -27,6 +27,14 @@ def test_money_topics_are_business_results_not_module_layering():
     assert all('分层' not in q['question'] and '限流' not in q['question'] for q in questions)
 
 
+def test_thin_api_forwarder_cannot_displace_actual_business_calculation():
+    code = '# --- candidate.py ---\nfrom app.pricing import quote\ndef build_quote(subtotal_cents, coupon_cents):\n    """入口只转发。"""\n    return quote(subtotal_cents, coupon_cents)\n\n' + MONEY_CODE
+    plan = build_question_plan(MONEY, code, '')
+    assert all(item['code']['path']=='app/pricing.py' for item in plan['focuses'])
+    assert all(item['code']['symbol']=='quote' for item in plan['focuses'])
+    assert all('return quote(' not in item['code']['excerpt'] for item in plan['focuses'])
+
+
 def test_different_projects_select_different_core_rules():
     selected = {}
     for key in ('lab_concurrency_hotfix', 'lab_sqli_redaction', 'lab_ratelimit_api'):

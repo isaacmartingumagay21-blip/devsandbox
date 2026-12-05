@@ -5,7 +5,7 @@ import json
 import re
 from app.engine.task_contract import public_task_facts
 
-QUESTION_POLICY_VERSION = "business-core-v1"
+QUESTION_POLICY_VERSION = "business-core-v2"
 
 # These terms rank actual published clauses and locate their implementation. They
 # are not questions or hidden acceptance requirements.
@@ -69,6 +69,14 @@ def _anchor(code, terms):
         score = sum(3 for term in terms if term.lower() in line.lower())
         if line.lstrip().startswith("return "):
             score += 2
+        for function in functions:
+            if not (function.lineno <= number <= (function.end_lineno or function.lineno)):
+                continue
+            body = [node for node in function.body if not (isinstance(node, ast.Expr) and isinstance(node.value, ast.Constant) and isinstance(node.value.value, str))]
+            if len(body) == 1 and isinstance(body[0], ast.Return) and isinstance(body[0].value, ast.Call):
+                callee = body[0].value.func
+                if not isinstance(callee, ast.Name) or callee.id not in ("min", "max", "sum", "round", "len", "abs"):
+                    score -= 10
         if line.lstrip().startswith("def "):
             score -= 2
         if best is None or score > best[0]:
