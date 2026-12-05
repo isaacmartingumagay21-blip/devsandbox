@@ -46,6 +46,17 @@ def test_different_projects_select_different_core_rules():
     assert selected['lab_ratelimit_api'] == {'rate', 'refund'}
 
 
+def test_model_cannot_confuse_aggregate_line_numbers_with_file_local_lines():
+    plan = build_question_plan(MONEY, MONEY_CODE, '')
+    raw = [{'focus_id': f['focus_id'], 'line_ref': f"L{f['code']['line']:03d}",
+            'question': f"请解释{f['focus']}如何用当前代码保证订单金额正确，并给出对应业务输入与输出。"} for f in plan['focuses']]
+    assert normalize_core_questions(raw, plan, MONEY_CODE)
+    raw[0]['question'] += ' 请结合第5行解释。'
+    assert normalize_core_questions(raw, plan, MONEY_CODE) is None
+    raw[0]['question'] = raw[0]['question'].replace('第5行', 'L005')
+    assert normalize_core_questions(raw, plan, MONEY_CODE) is None
+
+
 def test_actual_prior_validation_failure_changes_second_focus_and_reason():
     base = build_question_plan(MONEY, MONEY_CODE, '')
     adapted = build_question_plan(MONEY, MONEY_CODE, '', {'previous_failures': [{'stdout': 'invalid None input was accepted'}], 'hint_level': 2})

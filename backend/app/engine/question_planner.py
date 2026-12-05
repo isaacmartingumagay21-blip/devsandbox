@@ -5,7 +5,7 @@ import json
 import re
 from app.engine.task_contract import public_task_facts
 
-QUESTION_POLICY_VERSION = "business-core-v2"
+QUESTION_POLICY_VERSION = "business-core-v3"
 
 # These terms rank actual published clauses and locate their implementation. They
 # are not questions or hidden acceptance requirements.
@@ -193,6 +193,10 @@ def normalize_core_questions(raw, plan, code):
         item = matches[0]
         text = str(item.get("question", "")).strip()
         if len(text) < 20 or text in texts:
+            return None
+        # Model sees aggregate line numbers; only the server owns their mapping
+        # to file-local locations. Avoid contradictory locations in prose.
+        if re.search(r"第\s*\d+\s*行|(?<![A-Za-z0-9_])L\d+(?![A-Za-z0-9_])", text):
             return None
         core_terms = next((terms + code_terms for key, _, terms, code_terms in TOPICS if key == focus["focus_id"]), ())
         synonyms = {"settlement": ("金额", "支付"), "inventory": ("抢券", "超发", "余量", "数量"),

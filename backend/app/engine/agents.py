@@ -350,7 +350,7 @@ def _offline_fallback_review(
     }
 
 
-@cached_evaluation("questions_business_core_v2")
+@cached_evaluation("questions_business_core_v3")
 def generate_targeted_questions(
     session_id: str, lab: Dict, current_code: str, diff_text: str,
     budget_cny: float, question_context: Optional[Dict] = None,
@@ -371,6 +371,7 @@ def generate_targeted_questions(
         "已有previous_questions时避免照抄原题；若核心规则相同，换用另一业务情景或沿实际失败追问因果。"
         "有previous_failures时关注原问题为何被修复；接受过提示时核验对关键实现的理解。"
         "每题必须采用对应focus_id，并引用该focus.code.start到end范围内的有效单行行号Lxxx。"
+        "行号只放在line_ref字段；question题干使用函数名或表达式，不写第几行或Lxxx。多文件的文件内行号由服务端统一映射显示。"
         '输出JSON：{"questions":[{"focus_id":"计划中的focus_id","line_ref":"L030","question":"具体问题"}, ...]}，恰好两题。'
     )
     res = call_reasoner(static_prefix, prompt, "业务核心靶向追问 Agent", session_id, budget_cny)
