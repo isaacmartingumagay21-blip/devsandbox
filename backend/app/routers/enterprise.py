@@ -463,7 +463,7 @@ def preview_case_publication(session_id: str, _user: Dict = Depends(require_ente
     except ValueError as exc:raise HTTPException(status_code=404,detail=str(exc))
 
 @router.post("/reports/{session_id}/consolidate-sop")
-def api_consolidate_sop(session_id: str, decision: Optional['KnowledgePublishDecision'] = None, _user: Dict = Depends(require_enterprise)) -> Dict:
+def api_consolidate_sop(session_id: str, decision: Optional[KnowledgePublishDecision] = None, _user: Dict = Depends(require_enterprise)) -> Dict:
     require_report_access(session_id, _user)
     try:
         return consolidate_session_to_sop(session_id,decision.model_dump() if decision else None)

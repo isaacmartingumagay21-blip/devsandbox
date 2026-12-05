@@ -18,6 +18,13 @@ FIXED = 'def compute_payable(amount, discount):\n    return max(0, amount - disc
 OTHER = 'def compute_payable(amount, discount):\n    return amount - min(amount, discount)\n'
 
 
+def test_publication_request_schema_resolves_and_exposes_decision_body():
+    from app.main import app
+    schema=app.openapi()
+    body=schema['paths']['/api/enterprise/reports/{session_id}/consolidate-sop']['post']['requestBody']
+    assert 'KnowledgePublishDecision' in json.dumps(body)
+
+
 def insert(conn, table, **values):
     conn.execute(f"INSERT INTO {table} ({','.join(values)}) VALUES ({','.join('?' for _ in values)})", tuple(values.values()))
 
