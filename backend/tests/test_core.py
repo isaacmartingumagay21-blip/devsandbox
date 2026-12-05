@@ -312,14 +312,19 @@ def test_fastapi_end_to_end_flow():
             },
         )
         assert qa_sub_r.status_code == 200
-        assert qa_sub_r.json()["status"] == "completed"
+        # Q&A alone cannot complete a session whose analysis report is still missing.
+        assert qa_sub_r.json()["status"] == "in_progress"
+        assert qa_sub_r.json()["latest_score"] is None
+        assert not qa_sub_r.json()["latest_report"]["scoring_complete"]
 
         # Supervisor inspection & approval as enterprise
         rep_r = client.get(f"/api/enterprise/reports/{sess_id}", headers=ent_headers)
         assert rep_r.status_code == 200
         assert rep_r.json()["paste_events_count"] == 1
 
-        complete_materials(client, sess_id, stu_headers)
+        completed = complete_materials(client, sess_id, stu_headers)
+        assert completed["status"] == "completed"
+        assert completed["latest_report"]["scoring_complete"]
         dec_r = client.post(
             f"/api/enterprise/reports/{sess_id}/decision",
             headers=ent_headers,

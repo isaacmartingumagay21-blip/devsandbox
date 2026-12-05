@@ -572,7 +572,7 @@ def run_multi_agent_review(
     reasoning_excerpt = arbiter_reasoner.get("reasoning_content", "")[:600]
     arbiter_text = arbiter_reasoner.get("content", "")
 
-    stages_schema = {s: "0到100之间的整数" for s in stages}
+    stages_schema = {}
     proc_gaps_hint = json.dumps(proc_rep.get("personal_gaps", []), ensure_ascii=False)
     synth_prompt = (
         f"任务：{lab['title']}，阶段列表：{json.dumps(stages, ensure_ascii=False)}\n"
@@ -581,7 +581,7 @@ def run_multi_agent_review(
         f"带行号代码：\n{numbered_code}\n\n"
         f"业务契约专员初筛的实习生个人能力短板（请据此精炼）：{proc_gaps_hint}\n"
         f"总审仲裁 Agent 交叉质证结论：\n{arbiter_text or json.dumps(specialist_reports, ensure_ascii=False)}\n\n"
-        "请严格按如下 json 输出最终裁决（不要算加权总分，后端会确定性算分）：\n"
+        "只给出可核查的代码观察和改进建议，不给任何阶段打分；stage_scores必须为空对象。未作答的追问不得估分。每条建议提供文件路径、行号、代码原文及对应工单要求。严格按如下json输出：\n"
         "{\n"
         f'  "stage_scores": {json.dumps(stages_schema, ensure_ascii=False)},\n'
         '  "project_defects": [\n'
@@ -599,17 +599,7 @@ def run_multi_agent_review(
 
     if synth_res["ok"] and isinstance(synth_res["data"], dict):
         d = synth_res["data"]
-        raw_scores = d.get("stage_scores", {})
         cleaned_scores = {}
-        for idx, s in enumerate(stages):
-            base_val = raw_scores.get(s, 86 if sandbox_passed else 52)
-            try:
-                num = float(base_val)
-            except (TypeError, ValueError):
-                num = 86.0 if sandbox_passed else 52.0
-            if not sandbox_passed and idx in (1, 2):
-                num = min(num, 58.0)
-            cleaned_scores[s] = clamp_score(num)
 
         defects = []
         for item in d.get("project_defects", [])[:6]:

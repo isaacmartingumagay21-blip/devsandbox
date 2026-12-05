@@ -7,6 +7,7 @@ from app.database import db_session, utc_now_iso
 from app.engine.learning_career import digest
 from app.engine.task_contract import public_task_facts
 from app.engine.scoring import review_material_checks
+from app.engine.assessment_policy import RUBRIC
 
 
 def _event(conn, session_id, role, event_type, source_ref, payload):
@@ -33,9 +34,11 @@ def build_workstations(session_id):
                 n = conn.execute("SELECT id,code,version,title FROM enterprise_norms WHERE code=? AND status='active' AND access_role='all'", (code,)).fetchone()
                 if n:
                     refs.append(dict(n))
-            snapshot = {"task_id": row["task_id"], "title": row["task_title"], "goal": row["custom_brief"] or lab["brief"],
+            snapshot = {"task_id": row["task_id"], "title": row["task_title"], "goal": lab["brief"] + ("\n【本次补充】\n" + row["custom_brief"] if row["custom_brief"] else ""),
                         "mode": row["mode"], "milestones": lab["pipeline_stages"], "weights": json.loads(row["weights_json"]),
                         "pass_score": row["pass_score"], "norm_refs": refs,
+                        "scoring_policy": RUBRIC,
+                        "test_harness_hash": hashlib.sha256(lab.get("test_harness_code", "").encode()).hexdigest(),
                         "acceptance": ["提交本人的分析与实现", "通过静态与沙箱检查", "完成当前代码追问且理解评分达到70分", "由主管进行最终复核"],
                         **public_task_facts(lab)}
             conn.execute("INSERT OR IGNORE INTO training_contracts VALUES (?,?,?,?)", (session_id, json.dumps(snapshot, ensure_ascii=False), digest(snapshot), utc_now_iso()))

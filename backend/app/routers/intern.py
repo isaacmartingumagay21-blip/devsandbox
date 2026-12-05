@@ -30,6 +30,7 @@ from app.engine.sandbox import run_isolated_harness
 from app.engine.memory_learning import invalidate_session_knowledge
 from app.engine.training_workstations import build_workstations, evidence_package
 from app.engine.scoring import (
+    persist_assessment,
     compute_score_delta,
     current_delivery_report,
     required_report_stages,
@@ -212,7 +213,8 @@ def _serialize_session(bundle: Dict) -> Dict:
         "redlines": json.loads(row["redlines_json"]),
         "budget_cny": row["budget_cny"],
         "pass_score": row["pass_score"],
-        "latest_score": row["latest_score"],
+        "latest_score": latest_report.get("weighted_score"),
+        "assessment": latest_report,
         "latest_report": latest_report,
         "latest_submission": {
             "round_no": latest_sub["round_no"],
@@ -221,7 +223,7 @@ def _serialize_session(bundle: Dict) -> Dict:
             "sandbox_passed": bool(latest_sub["sandbox_passed"]),
             "sandbox_output": json.loads(latest_sub["sandbox_output_json"]),
             "agent_review": json.loads(latest_sub["agent_review_json"]),
-            "weighted_score": latest_sub["weighted_score"],
+            "weighted_score": latest_report.get("weighted_score"),
             "redline_violations": json.loads(latest_sub["redline_violations_json"]),
             "delivery_ready": bool(latest_report.get("delivery_ready")),
         }
@@ -665,6 +667,7 @@ def submit_code(session_id: str, req: SubmitCodeRequest, current_user: Dict = De
 
         invalidate_session_knowledge(conn, session_id)
 
+    persist_assessment(session_id)
     return _serialize_session(_load_session_and_task(session_id))
 
 
@@ -702,6 +705,8 @@ def submit_stage_deliverable(
         "strengths": eval_res["strengths"],
         "improvements": eval_res["improvements"],
         "offline_fallback": eval_res["offline_fallback"],
+        "evaluation_evidence_hash": eval_res.get("evaluation_evidence_hash"),
+        "evaluation_reused": bool(eval_res.get("evaluation_reused")),
         "updated_at": utc_now_iso(),
     }
 
@@ -779,6 +784,7 @@ def submit_stage_deliverable(
                 ),
             )
 
+    persist_assessment(session_id)
     return _serialize_session(_load_session_and_task(session_id))
 
 
@@ -916,4 +922,5 @@ def api_submit_targeted_qa(
             ),
         )
 
+    persist_assessment(session_id)
     return _serialize_session(_load_session_and_task(session_id))

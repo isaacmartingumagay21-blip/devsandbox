@@ -696,7 +696,7 @@ export default function InternWorkbench({
                     ? "已准予交付"
                     : ms.supervisor_decision === "rejected"
                     ? "已退回补强"
-                    : "待终审";
+                    : ms.latest_score == null ? "材料待补齐" : "待主管审核";
                 const verdictCls =
                   ms.supervisor_decision === "approved"
                     ? "bg-emerald-50 text-emerald-800 border-emerald-200"
@@ -740,6 +740,7 @@ export default function InternWorkbench({
   // ==================== VIEW B: SINGLE-STAGE FOCUSED PAGE ====================
   const stages = session.pipeline_stages || [];
   const currentStageName = stages[activeStageIdx] || stages[0] || "";
+  const stageLabel = (name) => session.lab_id?.startsWith("lab_custom_") && name?.includes("压测") ? "业务与边界验证" : name;
   const currentStageKind = getStageKind(currentStageName);
   const currentStageWeight = session.weights?.[currentStageName] ?? 0;
 
@@ -759,13 +760,14 @@ export default function InternWorkbench({
 
   const getStageEarnedScore = (st, idx) => {
     const isFinalQa = idx === stages.length - 1;
+    // A code review cannot grade an answer the student has not submitted.
+    if (isFinalQa) return session.qa_evaluation?.understanding_score ?? null;
     if (deliverables[st]?.score !== undefined) return deliverables[st].score;
-    if (isFinalQa && session.qa_evaluation?.understanding_score !== undefined) {
-      return session.qa_evaluation.understanding_score;
-    }
+    if (!["coding", "testing"].includes(getStageKind(st))) return null;
     if (review.stage_scores?.[st] !== undefined) return review.stage_scores[st];
     return null;
   };
+  const allStagesGraded = Boolean(session.assessment?.scoring_complete);
 
   return (
     <div className="mx-auto max-w-[1560px] space-y-4 pb-8">
@@ -800,7 +802,7 @@ export default function InternWorkbench({
             及格线 <strong className="font-semibold text-neutral-800">{session.pass_score}</strong> · 红线{" "}
             <strong className="font-semibold text-red-700">{session.redlines?.join(" / ") || "无"}</strong>
           </span>
-          {latestSub && (
+          {allStagesGraded && (
             <button
               type="button"
               onClick={() => setCertOpen(true)}
@@ -813,6 +815,8 @@ export default function InternWorkbench({
         </div>
       </div>
 
+      {review.evaluation_reused && <p className="rounded-lg bg-blue-50 p-3 text-xs text-blue-800">本次复用相同证据已保存的AI评价，未重新调用代码评审模型；静态检查与验收用例仍重新执行。</p>}
+      {review.review_suggestions?.length > 0 && <details className="rounded-xl border border-neutral-200 bg-white p-4 text-xs"><summary className="cursor-pointer font-medium text-neutral-700">AI改进建议（不计分，需对照工单确认）</summary><div className="mt-3 space-y-3 leading-6">{review.review_suggestions.map((item, index) => <div key={index}><strong>{item.title}</strong><p className="text-neutral-500">{item.plain_explanation}</p></div>)}</div></details>}
       <WorkstationFlow state={session.workstations} sessionId={session.session_id} onShowToast={onShowToast} />
 
       {/* Enterprise Supervisor Verdict Banner */}
@@ -876,7 +880,7 @@ export default function InternWorkbench({
                     >
                       {idx + 1}
                     </span>
-                    <span className="truncate">{st}</span>
+                    <span className="truncate">{stageLabel(st)}</span>
                   </div>
                   <div className="mt-0.5 pl-6 text-xs tabular-nums text-neutral-500">
                     权重 {weight}%
@@ -1057,7 +1061,7 @@ export default function InternWorkbench({
                     onClick={() => setActiveStageIdx((i) => Math.min(stages.length - 1, i + 1))}
                     className="inline-flex items-center gap-1.5 rounded-lg border border-neutral-300 bg-white px-4 py-2 text-xs font-medium text-neutral-700 transition-colors hover:bg-neutral-50"
                   >
-                    进入下一阶段：{stages[activeStageIdx + 1]}
+                    进入下一阶段：{stageLabel(stages[activeStageIdx + 1])}
                     <ArrowRight className="h-3.5 w-3.5" strokeWidth={1.6} />
                   </button>
                 )}
@@ -1068,7 +1072,7 @@ export default function InternWorkbench({
                 <div className="mt-4 rounded-lg border border-emerald-200 bg-emerald-50/60 p-4 text-xs">
                   <div className="flex items-center justify-between">
                     <span className="font-semibold text-emerald-900">
-                      本阶段已评分（权重 {currentStageWeight}% 已计入总分）
+                      本阶段已评分（总分权重 {currentStageWeight}%）
                     </span>
                     <span className="font-mono text-lg font-semibold tabular-nums text-emerald-800">
                       {currentDeliverable.score} / 100 分
@@ -1333,7 +1337,7 @@ export default function InternWorkbench({
                 </div>
 
                 <div className="flex items-center gap-3">
-                  {scoreDelta?.prev_score !== null && scoreDelta?.prev_score !== undefined && (
+                  {allStagesGraded && scoreDelta?.prev_score !== null && scoreDelta?.prev_score !== undefined && (
                     <span className="rounded-md border border-neutral-200 bg-white px-2.5 py-1 font-mono text-xs font-medium tabular-nums text-neutral-800">
                       {scoreDelta.prev_score} → {scoreDelta.current_score}（
                       {scoreDelta.score_delta >= 0 ? "+" : ""}
@@ -1341,9 +1345,9 @@ export default function InternWorkbench({
                     </span>
                   )}
                   <div className="text-right">
-                    <div className="text-xs text-neutral-500">当前综合得分</div>
+                    <div className="text-xs text-neutral-500">{allStagesGraded ? "综合得分" : "总分待全部阶段完成"}</div>
                     <div className="font-mono text-2xl font-semibold tabular-nums text-neutral-900">
-                      {session.latest_score ?? "--"} 分
+                      {allStagesGraded ? `${session.latest_score ?? "--"} 分` : "待完成"}
                     </div>
                   </div>
                 </div>
@@ -1492,7 +1496,7 @@ export default function InternWorkbench({
             {!qaStarted && session.qa_evaluation?.understanding_score === undefined && (
               <div className="mt-4 space-y-3 text-xs text-neutral-600">
                 <p className="leading-relaxed">
-                  通过隔离压测后，系统会根据你的代码 Diff 生成 2 道绑定行号的限时 90 秒追问，核验设计取舍与异常边界理解。
+                  通过已发布验收用例后，系统会根据当前代码生成绑定行号的追问（90秒/题），仅核验本工单范围内的设计与边界。
                 </p>
                 <button
                   type="button"
@@ -1570,6 +1574,7 @@ export default function InternWorkbench({
                 </div>
                 <button
                   type="button"
+                  disabled={!allStagesGraded}
                   onClick={() => setCertOpen(true)}
                   className="inline-flex w-full items-center justify-center gap-1.5 rounded-lg bg-neutral-900 px-4 py-2.5 text-xs font-medium text-white transition-colors hover:bg-neutral-800"
                 >
@@ -1597,7 +1602,7 @@ export default function InternWorkbench({
                   <div key={st} className="rounded-lg border border-neutral-200 bg-neutral-50 p-3">
                     <div className="flex items-center justify-between font-medium text-neutral-900">
                       <span>
-                        {idx + 1}. {st}（权重 {w}%）
+                        {idx + 1}. {stageLabel(st)}（权重 {w}%）
                       </span>
                       <span className="font-mono font-semibold tabular-nums text-neutral-900">
                         {sc !== null ? `${sc} 分` : "待完成"}
@@ -1619,9 +1624,9 @@ export default function InternWorkbench({
             </div>
 
             <div className="mt-4 flex items-center justify-between rounded-lg bg-neutral-900 px-4 py-3 text-white">
-              <span className="text-xs font-medium">当前总加权分（及格线 {session.pass_score}）</span>
+              <span className="text-xs font-medium">{allStagesGraded ? `总加权分（及格线 ${session.pass_score}）` : "全部阶段完成后计算总分"}</span>
               <span className="font-mono text-xl font-semibold tabular-nums">
-                {session.latest_score ?? "--"} 分
+                {allStagesGraded ? `${session.latest_score ?? "--"} 分` : "待完成"}
               </span>
             </div>
           </div>

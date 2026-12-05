@@ -728,7 +728,7 @@ export default function EnterprisePortal({
                   <div className="space-y-4 lg:col-span-6">
                     <div className="rounded-xl border border-blue-100 bg-blue-50/60 p-5">
                       <div className="flex items-center gap-2 font-semibold text-neutral-900"><ShieldCheck className="h-5 w-5 text-blue-600" />确认验收要求</div>
-                      <p className="mt-2 text-sm leading-relaxed text-neutral-600">已根据所选课题配置评分规则，可直接发布，也可以按企业要求调整。</p>
+                      <p className="mt-2 text-sm leading-relaxed text-neutral-600">已根据所选课题配置评分规则，可直接发布，也可以按企业要求调整。技术验收按静态检查40分、用例通过60分计算；全部阶段评价后计算总分，AI建议不直接扣分。</p>
                       <div className="mt-4 grid grid-cols-3 gap-2">
                         <div><div className="text-xl font-semibold text-blue-700">{passScore}<span className="ml-1 text-xs font-normal">分</span></div><div className="mt-1 text-xs text-neutral-500">通过分数</div></div>
                         <div><div className="text-xl font-semibold text-neutral-900">{Object.keys(weights).length}<span className="ml-1 text-xs font-normal">阶段</span></div><div className="mt-1 text-xs text-neutral-500">独立评分</div></div>
@@ -1099,7 +1099,7 @@ export default function EnterprisePortal({
                         </div>
                         <div className="space-y-3 text-xs">
                           {Object.entries(reportDetail.weights || {}).map(([stage, w]) => {
-                            const sc = reportDetail.stage_scores?.[stage] ?? 0;
+                            const sc = reportDetail.stage_scores?.[stage];
                             return (
                               <div key={stage}>
                                 <div className="flex justify-between gap-2 text-xs">
@@ -1107,13 +1107,13 @@ export default function EnterprisePortal({
                                     {stage}（{w}%）
                                   </span>
                                   <span className="font-mono font-semibold tabular-nums text-neutral-900">
-                                    {sc} 分
+                                    {sc == null ? "待完成" : `${sc} 分`}
                                   </span>
                                 </div>
                                 <div className="mt-1 h-1.5 overflow-hidden rounded-sm bg-neutral-200">
                                   <div
                                     className="h-full bg-neutral-900"
-                                    style={{ width: `${sc}%` }}
+                                    style={{ width: `${sc ?? 0}%` }}
                                   />
                                 </div>
                               </div>

@@ -89,7 +89,7 @@ def _observations(user_id):
             if skill in declared and skill not in observed:
                 observed[skill] = {"score": round(max(0, min(100, float(score))), 1), "verified": independent and verified_override,
                                    "source": source, "note": note}
-        implementation = float(r["weighted_score"])
+        implementation = next((float(score) for stage, score in review.get("stage_scores", {}).items() if any(k in stage for k in ("编码", "修复", "重构"))), 0.0)
         if not passed:
             implementation = min(40, implementation)
         elif r["mode"] == "training" and r["hint_level_used"] >= 3:

@@ -359,7 +359,7 @@ def get_report_detail(session_id: str, _user: Dict = Depends(require_enterprise)
     qa_answers = json.loads(row["qa_answers_json"] or "{}")
 
     cert = latest_report.get("certificate")
-    if not cert and latest_sub:
+    if not cert and latest_sub and latest_report.get("scoring_complete"):
         cert = generate_certificate_fingerprint(
             {
                 "session_id": session_id,
@@ -385,9 +385,11 @@ def get_report_detail(session_id: str, _user: Dict = Depends(require_enterprise)
         "pass_score": row["pass_score"],
         "weights": json.loads(row["weights_json"]),
         "redlines": json.loads(row["redlines_json"]),
-        "latest_score": row["latest_score"],
+        "latest_score": latest_report.get("weighted_score"),
         "delivery_gate": latest_report.get("delivery_gate", {}),
-        "stage_scores": agent_review.get("stage_scores", {}),
+        "stage_scores": latest_report.get("stage_scores", {}),
+        "assessment": latest_report,
+        "review_suggestions": agent_review.get("review_suggestions", []),
         "project_defects": agent_review.get("project_defects", []),
         "personal_gaps": agent_review.get("personal_gaps", []),
         "agent_trace": agent_review.get("agent_trace", []),

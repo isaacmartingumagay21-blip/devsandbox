@@ -6,6 +6,9 @@ import re
 from typing import Dict, List, Optional
 
 from app.database import db_session
+from app.engine.evaluation_cache import cached_evaluation
+from app.engine.assessment_policy import ground_code_review
+from app.engine.task_contract import public_task_facts
 from app.engine.llm_router import call_chat_json, call_reasoner
 from app.engine.memory_engine import (
     build_dynamic_working_memory_slot,
@@ -82,19 +85,7 @@ def pm_chat_reply(
         section = "all"
     implementation = any(k in text for k in implementation_terms)
     res = None
-    # An exam has no model-generated coaching path, including during an outage.
-    if (mode != "exam" and not implementation and section == "all"
-            and not any(k in text for k in interface_terms + requirement_terms)):
-        res = call_chat_json(
-            "你只负责将需求澄清问题分类，不能生成答案、代码、接口约定或修改任何事实。输出json。",
-            f"问题：{user_message}\n仅返回 {{\"section\": \"goal|interfaces|requirements|all|implementation\"}}，section必须选其中一个。",
-            "需求澄清意图分类", session_id, budget_cny,
-        )
-        selected = res["data"].get("section") if res.get("ok") and isinstance(res.get("data"), dict) else None
-        if selected == "implementation":
-            implementation = True
-        elif selected in ("goal", "interfaces", "requirements", "all"):
-            section = selected
+    # Routing is deterministic: unspecified questions receive all published facts.
     if implementation:
         reply = ("当前为正式考核，需求助手仅澄清已发布要求，不提供故障定位、修改步骤或参考代码。\n\n" if mode == "exam" else "实现与故障定位请到编码阶段主动请求分级提示，系统会记录辅导等级。需求助手在这里提供已发布要求。\n\n") + render_facts(contract, "requirements")
     else:
@@ -126,7 +117,7 @@ def progressive_hint(
         3: "Lv3 示范代码范式：给出关键语句的标准写法模板，帮助跨过卡点。",
     }.get(hint_level, "Lv1 思路点拨")
 
-    static_prefix = build_static_norm_prefix()
+    static_prefix = scoped_review_prefix(lab, session_id)
     wm = build_dynamic_working_memory_slot(
         user_id=user_id,
         code=current_code,
@@ -196,6 +187,19 @@ def progressive_hint(
     }
 
 
+def scoped_review_prefix(lab, session_id=None):
+    scope = {"goal": lab["brief"], **public_task_facts(lab)}
+    if session_id:
+        with db_session() as conn:
+            saved = conn.execute("SELECT snapshot_json FROM training_contracts WHERE session_id=?", (session_id,)).fetchone()
+        if saved:
+            scope = json.loads(saved[0])
+    rules = "只按本次已发布工单和接口约定评阅。不得从阶段名称推导额外功能。未声明的限流、HTTP错误码、配送费、退款、数据库或生产部署只可作为可选建议，不能扣分。非法输入的错误形式严格遵循教师约定，不得自行要求错误码。完整项目代码中可跨文件调用校验函数，不得仅看入口推断缺少校验。对实际代码的断言必须给出文件、行号、原文证据和对应需求。尚未提交的报告和答辩不予评分。测试结论以固定脚本结果为准，不推断未执行的性能指标。"
+    norms = "" if lab.get("is_custom") else build_static_norm_prefix()
+    return norms + "\n" + rules + "\n【唯一业务验收范围】\n" + json.dumps(scope, ensure_ascii=False)
+
+
+@cached_evaluation("code")
 def architect_code_review(
     session_id: str,
     lab: Dict,
@@ -210,7 +214,7 @@ def architect_code_review(
     3 permission-isolated parallel domain specialists (Function Calling / ReAct)
     + 1 Arbiter Reflection Agent (cross-examination & false-positive filtering).
     """
-    static_prefix = build_static_norm_prefix()
+    static_prefix = scoped_review_prefix(lab, session_id)
     numbered_code = add_line_numbers(current_code)
     recalled = detect_deprecated_code_patterns(current_code, lab["id"], record_hit=False)
     review_res = run_multi_agent_review(
@@ -228,7 +232,7 @@ def architect_code_review(
     )
     if isinstance(review_res, dict):
         review_res["recalled_decisions"] = recalled
-    return review_res
+    return ground_code_review(review_res, lab, sandbox_result)
 
 
 def _offline_fallback_review(
@@ -345,6 +349,7 @@ def _offline_fallback_review(
     }
 
 
+@cached_evaluation("questions")
 def generate_targeted_questions(
     session_id: str,
     lab: Dict,
@@ -353,7 +358,7 @@ def generate_targeted_questions(
     budget_cny: float,
 ) -> Dict:
     """Generate 2–3 line-bound anti-copypaste questions using deepseek-reasoner."""
-    static_prefix = build_static_norm_prefix()
+    static_prefix = scoped_review_prefix(lab, session_id)
     numbered_code = add_line_numbers(current_code)
     prompt = (
         f"任务：{lab['title']}\n"
@@ -436,11 +441,15 @@ def generate_targeted_questions(
         ],
     }
     return {
-        "questions": fallback_by_lab.get(lab["id"], fallback_by_lab["lab_concurrency_hotfix"]),
+        "questions": fallback_by_lab.get(lab["id"], [
+            {"id": "q1", "line_ref": locate(["raise", "if ", "return"]), "question": "结合标注行号及调用的其他模块，说明你如何按本工单约定校验输入、处理非法输入；给出一个合法边界和一个非法输入的实际行为。"},
+            {"id": "q2", "line_ref": locate(["return", "def "]), "question": "结合标注行号，说明返回结果如何对应已发布接口约定，并举例解释一个容易出错的边界、预期结果及验证方式。不要假设工单外功能。"},
+        ]),
         "offline_fallback": True,
     }
 
 
+@cached_evaluation("answers")
 def evaluate_targeted_answers(
     session_id: str,
     lab: Dict,
@@ -450,7 +459,7 @@ def evaluate_targeted_answers(
     budget_cny: float,
 ) -> Dict:
     """Evaluate intern understanding from targeted Q&A answers using deepseek-chat JSON mode."""
-    static_prefix = build_static_norm_prefix()
+    static_prefix = scoped_review_prefix(lab, session_id)
     qa_pairs = []
     for q in questions:
         ans = next((a for a in answers if a.get("id") == q["id"]), {})
@@ -473,7 +482,7 @@ def evaluate_targeted_answers(
         '请输出合法 json：{"understanding_score": 0到100整数, "verdict": "深入理解 | 基本掌握 | 疑似敷衍或概念模糊", "feedback": "简短客观评价", "item_scores": [{"id": "q1", "score": 85, "comment": "..."}]}'
     )
     res = call_chat_json(static_prefix, prompt, "追问核验裁判 Agent (Chat-JSON)", session_id, budget_cny)
-    if res["ok"] and isinstance(res["data"], dict):
+    if res["ok"] and isinstance(res["data"], dict) and isinstance(res["data"].get("understanding_score"), (int, float)):
         d = res["data"]
         score = clamp_score(d.get("understanding_score", 75))
         return {
@@ -524,6 +533,7 @@ def evaluate_targeted_answers(
     }
 
 
+@cached_evaluation("report")
 def evaluate_stage_deliverable(
     session_id: str,
     lab: Dict,
@@ -533,7 +543,7 @@ def evaluate_stage_deliverable(
     budget_cny: float,
 ) -> Dict:
     """Evaluate a non-coding stage deliverable (e.g., requirement clarification or architecture design)."""
-    static_prefix = build_static_norm_prefix()
+    static_prefix = scoped_review_prefix(lab, session_id)
     recent_chat = "\n".join(
         f"{m.get('speaker', m.get('role'))}: {m.get('content', '')}"
         for m in chat_history[-6:]
@@ -558,7 +568,7 @@ def evaluate_stage_deliverable(
         session_id=session_id,
         budget_cny=budget_cny,
     )
-    if res["ok"] and isinstance(res["data"], dict):
+    if res["ok"] and isinstance(res["data"], dict) and isinstance(res["data"].get("score"), (int, float)):
         d = res["data"]
         try:
             score = clamp_score(float(d.get("score", 78)))
