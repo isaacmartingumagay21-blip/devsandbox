@@ -79,43 +79,6 @@ function getStageKind(stageName = "") {
   return "deliverable";
 }
 
-function getDeliverableTemplate(labId, stageName) {
-  if (stageName === "模糊需求澄清") {
-    return (
-      "【规范化需求规格书（PRD 摘要）】\n" +
-      "1. 业务目标：为企业提供防刷且规则严格可控的退款资格核验服务，杜绝越权放行与大模型幻觉承诺。\n" +
-      "2. 接口限流契约：单个 client_id 在 1.0 秒滑动窗口内最多放行 5 次请求；超出阈值返回 {'code': 429, 'approved': False, 'reason': 'rate_limited'}。\n" +
-      "3. 退款判定边界：仅当 0 <= order_days <= 7 且 is_opened == False（未拆封）时准予退款（code=200, approved=True）；超过 7 天或已拆封返回 code=200, approved=False。\n" +
-      "4. 非法输入策略：order_days < 0 或非合法数值/非布尔参数必须拦截并返回 code=400, approved=False。"
-    );
-  }
-  if (stageName === "架构与接口设计") {
-    return (
-      "【架构与接口设计说明】\n" +
-      "1. 核心服务类与状态管理：定义 RefundPolicyService(max_requests=5, window_sec=1.0)，使用 Dict[str, deque] 按 client_id 维护请求时间戳队列。\n" +
-      "2. check_rate_limit(client_id, now_ts) -> bool：清理早于 now_ts - window_sec 的过期时间戳，若队列长度 >= max_requests 返回 False，否则入队并返回 True。\n" +
-      "3. handle_refund_query(client_id, order_days, is_opened, now_ts) -> dict：先鉴权/校验输入合法性（非法返回 code=400），再调用限流判断（超限返回 code=429），最后按 0<=order_days<=7 且未拆封返回 code=200 结论。"
-    );
-  }
-  if (stageName === "日志排障与根因定位") {
-    return (
-      "【线上告警排障与根因定位报告】\n" +
-      "1. 故障现象：30 并发抢购 10 张限量优惠券后，claims 领券记录数超过 10，coupons.stock 跌破 0 触发 CWE-362 资损告警。\n" +
-      "2. 根因定位：当前 claim_coupon 将 SELECT 库存校验与 UPDATE 扣减拆分为两次独立操作，且中间存在业务校验耗时窗口，导致多个线程同时读到剩余库存 > 0 后并发扣减成负数。\n" +
-      "3. 修复方案：使用显式写事务 BEGIN IMMEDIATE 加锁，并将扣减语句合并为原子条件更新 UPDATE coupons SET stock = stock - 1 WHERE id = ? AND stock > 0，依据 cur.rowcount == 1 决定提交或回滚返回 False。"
-    );
-  }
-  if (stageName === "遗留代码解读与接口对齐") {
-    return (
-      "【遗留模块梳理与安全改造方案】\n" +
-      "1. 现有契约梳理：接口 query_user_orders(db_path, username, status_filter=None, logger_fn=print) 需返回指定用户的订单字典列表。\n" +
-      "2. 安全与功能缺口：① SQL 字符串拼接存在 CWE-89 注入漏洞；② 未实现可选 status_filter 过滤逻辑；③ logger_fn 直接打印明文 11 位手机号违反 CWE-532 合规要求。\n" +
-      "3. 改造要点：全面使用 SQLite `?` 参数化查询；status_filter 非空时追加 `AND status = ?`；实现中间四位脱敏函数统一处理日志与返回字段；非法空 username 安全返回 `[]`。"
-    );
-  }
-  return `【${stageName} 规范化交付物】\n1. 核心目标与契约口径：\n2. 关键边界条件与异常处理：\n3. 风险与验证要点：`;
-}
-
 export default function InternWorkbench({
   tasks,
   currentUser,
@@ -264,10 +227,10 @@ export default function InternWorkbench({
 
   const hydrateSession = (data, enterStage = true) => {
     setSession(data);
-    setCode(data.current_code || "");
     const files = data.project_files || [];
-    const editableFile = files.find((f) => f.editable) || files[0];
-    setActiveFilePath(editableFile?.path || "candidate.py");
+    const firstFile = files[0];
+    setCode(firstFile?.content ?? data.current_code ?? "");
+    setActiveFilePath(firstFile?.path || "candidate.py");
     setWorkingFiles(files);
     setInternName(data.intern_name || currentUser?.display_name || "李同学");
     onSelectTaskId?.(data.task_id);
@@ -355,7 +318,10 @@ export default function InternWorkbench({
     if (!session || loadingHint) return;
     setLoadingHint(true);
     try {
-      const res = await api.requestHint(session.session_id, level, code);
+      const projectContext = workingFiles.length
+        ? workingFiles.map((f) => `# --- ${f.path} ---\n${f.path === activeFilePath ? code : f.content}`).join("\n\n")
+        : code;
+      const res = await api.requestHint(session.session_id, level, projectContext);
       setSession((prev) => ({
         ...prev,
         messages: res.messages,
@@ -396,7 +362,7 @@ export default function InternWorkbench({
     try {
       const submittedFiles = workingFiles.map((f) => ({
         ...f,
-        content: f.path === activeFilePath && f.editable ? code : f.content,
+        content: f.path === activeFilePath ? code : f.content,
       }));
       const updated = await api.submitCode(session.session_id, code, pasteCount, submittedFiles);
       setSession(updated);
@@ -961,15 +927,18 @@ export default function InternWorkbench({
               </pre>
             </div>
 
-            {currentStageName.includes("遗留") && (
+            {(session.project_files || []).length > 0 && (
               <div className="rounded-xl border border-neutral-200 bg-white p-4">
-                <div className="mb-2 flex items-center justify-between text-xs font-semibold text-neutral-800">
-                  <span>只读遗留源码参考（{`candidate.py`}）</span>
-                  <span className="font-normal text-neutral-400">支持横向滚动</span>
-                </div>
-                <pre className="max-h-48 overflow-auto whitespace-pre rounded-lg bg-neutral-950 p-3 font-mono text-xs text-neutral-200">
-                  {session.starter_code}
-                </pre>
+                <h3 className="mb-2 text-xs font-semibold text-neutral-800">项目源码与调用关系</h3>
+                <p className="mb-2 text-xs text-neutral-500">查看各模块，记录现象、怀疑位置、代码或日志依据及验证方法，再进入编码阶段。</p>
+                {(session.project_files || []).map((file) => (
+                  <details key={file.path} className="border-t border-neutral-100 py-2">
+                    <summary className="cursor-pointer font-mono text-xs text-neutral-700">{file.path}</summary>
+                    <pre className="mt-2 max-h-64 overflow-auto whitespace-pre rounded-lg bg-neutral-950 p-3 font-mono text-xs text-neutral-200">
+                      {(file.content || "").split("\n").map((line, i) => `${String(i + 1).padStart(3, " ")}  ${line}`).join("\n")}
+                    </pre>
+                  </details>
+                ))}
               </div>
             )}
 
@@ -1056,11 +1025,11 @@ export default function InternWorkbench({
                 <button
                   type="button"
                   onClick={() =>
-                    setDeliverableText(getDeliverableTemplate(session.lab_id, currentStageName))
+                    setDeliverableText(getWritingOutline(currentStageName))
                   }
                   className="rounded-lg border border-neutral-200 bg-neutral-50 px-2.5 py-1 text-xs font-medium text-neutral-700 transition-colors hover:bg-neutral-100"
                 >
-                  填入参考示例
+                  恢复写作提纲
                 </button>
               </div>
 
@@ -1141,17 +1110,8 @@ export default function InternWorkbench({
       {/* ==================== FOCUSED PAGE 2: CODING WORKSPACE WITH MULTI-FILE TREE ==================== */}
       {currentStageKind === "coding" && (() => {
         const projectFiles = session.project_files || [];
-        const activeFile =
-          projectFiles.find((f) => f.path === activeFilePath) ||
-          projectFiles.find((f) => f.editable) ||
-          null;
-        const isReadOnlyFile = Boolean(activeFile && !activeFile.editable);
-        const editableFile = projectFiles.find((f) => f.editable);
-        const viewContent = isReadOnlyFile ? activeFile.content || "" : code;
-        const viewLines = Math.max(1, viewContent.split("\n").length);
-        const activeFileNumbers = isReadOnlyFile
-          ? Array.from({ length: viewLines }, (_, i) => `L${String(i + 1).padStart(3, "0")}`)
-          : lineNumbers;
+        const activeFile = projectFiles.find((f) => f.path === activeFilePath) || projectFiles[0] || null;
+        const activeFileNumbers = lineNumbers;
 
         return (
           <div className="rounded-xl border border-slate-200 bg-white p-5">
@@ -1198,27 +1158,17 @@ export default function InternWorkbench({
                 <button
                   type="button"
                   onClick={() => {
-                    setCode(session.starter_code || "");
-                    setWorkingFiles(session.starter_project_files || session.project_files || []);
-                    if (editableFile) setActiveFilePath(editableFile.path);
+                    const initialFiles = session.starter_project_files || session.project_files || [];
+                    setWorkingFiles(initialFiles);
+                    setCode(initialFiles[0]?.content ?? session.starter_code ?? "");
+                    setActiveFilePath(initialFiles[0]?.path || "candidate.py");
                   }}
                   className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50"
                 >
                   <RotateCcw className="h-3.5 w-3.5" />
                   恢复初版
                 </button>
-                {session.mode === "training" && session.reference_code && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setCode(session.reference_code);
-                      if (editableFile) setActiveFilePath(editableFile.path);
-                    }}
-                    className="rounded-lg border border-slate-300 bg-slate-900 px-2.5 py-1 text-xs font-semibold text-white hover:bg-slate-800"
-                  >
-                    填入参考实现
-                  </button>
-                )}
+
               </div>
             </div>
 
@@ -1249,6 +1199,7 @@ export default function InternWorkbench({
               </div>
             )}
 
+            <p className="mb-3 text-xs leading-relaxed text-slate-500">结合工单、日志与调用关系自行定位问题。项目文件均可修改，请说明修改依据，并保留原有接口与业务契约。</p>
             {/* Multi-File Project Tree + Editor Split */}
             <div className="flex flex-col overflow-hidden rounded-xl border border-slate-300 md:flex-row">
               {projectFiles.length > 0 && (
@@ -1265,9 +1216,9 @@ export default function InternWorkbench({
                           key={pf.path}
                           type="button"
                           onClick={() => {
-                            if (activeFile?.editable) setWorkingFiles((prev) => prev.map((f) => f.path === activeFile.path ? { ...f, content: code } : f));
+                            if (activeFile) setWorkingFiles((prev) => prev.map((f) => f.path === activeFile.path ? { ...f, content: code } : f));
                             setActiveFilePath(pf.path);
-                            if (pf.editable) setCode(workingFiles.find((f) => f.path === pf.path)?.content || pf.content || "");
+                            setCode(workingFiles.find((f) => f.path === pf.path)?.content ?? pf.content ?? "");
                           }}
                           className={`flex w-full items-center justify-between gap-1.5 rounded-lg px-2 py-1.5 text-left font-mono text-xs transition ${
                             isSel
@@ -1279,19 +1230,7 @@ export default function InternWorkbench({
                             <FileCode className="h-3.5 w-3.5 shrink-0 opacity-80" />
                             <span className="truncate">{pf.path}</span>
                           </span>
-                          <span
-                            className={`shrink-0 rounded px-1 py-0.5 text-xs ${
-                              pf.editable
-                                ? isSel
-                                  ? "bg-emerald-500/20 text-emerald-300"
-                                  : "bg-emerald-100 text-emerald-800"
-                                : isSel
-                                ? "bg-slate-700 text-slate-300"
-                                : "bg-slate-200 text-slate-500"
-                            }`}
-                          >
-                            {pf.editable ? "可编辑" : "只读"}
-                          </span>
+
                         </button>
                       );
                     })}
@@ -1300,20 +1239,6 @@ export default function InternWorkbench({
               )}
 
               <div className="flex flex-1 flex-col bg-slate-950">
-                {isReadOnlyFile && (
-                  <div className="flex items-center justify-between border-b border-slate-800 bg-slate-900 px-3 py-1.5 text-xs text-slate-300">
-                    <span>当前为只读架构上下文文件（请通过左侧切换至可编辑业务文件修改实现）</span>
-                    {editableFile && (
-                      <button
-                        type="button"
-                        onClick={() => { setActiveFilePath(editableFile.path); setCode(workingFiles.find((f) => f.path === editableFile.path)?.content ?? editableFile.content ?? ""); }}
-                        className="rounded bg-slate-700 px-2 py-0.5 text-xs font-semibold text-white hover:bg-slate-600"
-                      >
-                        回到 {editableFile.path}
-                      </button>
-                    )}
-                  </div>
-                )}
 
                 <div className="flex h-[420px] overflow-hidden font-mono text-[13px]">
                   <div
@@ -1326,18 +1251,6 @@ export default function InternWorkbench({
                       </div>
                     ))}
                   </div>
-                  {isReadOnlyFile ? (
-                    <pre
-                      onScroll={(e) => {
-                        if (gutterRef.current) {
-                          gutterRef.current.scrollTop = e.target.scrollTop;
-                        }
-                      }}
-                      className="w-full overflow-auto whitespace-pre bg-transparent p-3 leading-6 text-slate-300"
-                    >
-                      {viewContent}
-                    </pre>
-                  ) : (
                     <textarea
                       value={code}
                       wrap="off"
@@ -1354,7 +1267,6 @@ export default function InternWorkbench({
                       spellCheck={false}
                       className="w-full resize-none overflow-auto whitespace-pre bg-transparent p-3 leading-6 text-slate-100 focus:outline-none"
                     />
-                  )}
                 </div>
               </div>
             </div>

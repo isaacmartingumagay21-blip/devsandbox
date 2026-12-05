@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import Dict
 
 from app.config import ISOLATION_LABEL, SANDBOX_TIMEOUT_SEC
-from app.data.labs import get_lab_by_id
+from app.data.labs import get_lab_by_id, primary_file_path
 
 LAB1_HARNESS = r'''
 import json
@@ -256,6 +256,52 @@ HARNESS_BY_LAB = {
     "lab_ratelimit_api": (LAB3_HARNESS, False),
 }
 
+# Run the public entry points as well as the interface-level hidden assertions.
+PROJECT_CHECKS = {
+    "lab_concurrency_hotfix": '''
+import app.config as config
+from app.api import post_claim_coupon
+from app.models import SCHEMA_DDL
+probe = sqlite3.connect(":memory:")
+probe.executescript(SCHEMA_DDL)
+probe.execute("INSERT INTO coupons(id, stock) VALUES (2, 1)")
+probe.close()
+import app.api as api
+config.DB_PATH = api.DB_PATH = db_path
+conn = sqlite3.connect(db_path)
+conn.execute("INSERT INTO coupons(id, stock) VALUES (2, 1)")
+conn.commit()
+conn.close()
+assert post_claim_coupon({"user_id": "entry-user", "coupon_id": 2}).get("code") == 200, "领券入口未正确转发成功结果"
+assert post_claim_coupon({"user_id": "entry-user-2", "coupon_id": 2}).get("code") == 409, "领券入口未正确处理库存不足"
+assert post_claim_coupon({}).get("code") == 400, "领券入口缺少必要入参检查"
+''',
+    "lab_sqli_redaction": '''
+import app.api as api
+from pathlib import Path
+probe = sqlite3.connect(":memory:")
+probe.executescript(Path("app/schema.sql").read_text(encoding="utf-8"))
+probe.execute("SELECT id, username, phone, status, amount FROM orders")
+probe.close()
+api.DB_PATH = db_path
+result = api.get_orders_handler({"username": "alice", "status": "paid"})
+assert result.get("code") == 200 and result.get("count") == 1, "订单入口未正确转发筛选条件或查询结果"
+assert result["orders"][0]["username"] == "alice", "订单入口返回了其他用户的数据"
+assert api.get_orders_handler({"username": "' OR '1'='1"}).get("count") == 0, "订单入口未通过注入回归"
+''',
+    "lab_ratelimit_api": '''
+import app.gateway as gateway
+from types import SimpleNamespace
+gateway.time = SimpleNamespace(time=lambda: 300.0)
+gateway.policy_service = RefundPolicyService(max_requests=5, window_sec=1.0)
+payload = {"client_id": "entry-client", "order_days": 3, "is_opened": False}
+results = [gateway.post_refund_eligibility(payload) for _ in range(6)]
+assert [r.get("code") for r in results] == [200]*5 + [429], "退款入口未正确转发限流结果"
+assert results[0].get("approved") is True, "退款入口未正确处理合法退款"
+assert gateway.post_refund_eligibility({"client_id": "invalid-client", "order_days": -1, "is_opened": False}).get("code") == 400, "退款入口未保留非法入参处理"
+''',
+}
+
 CUSTOM_WRAPPER_HARNESS = r'''
 import json
 import os
@@ -311,6 +357,20 @@ def run_isolated_harness(lab_id: str, candidate_code: str, project_files=None) -
         needs_db = True
         custom_tests_src = custom_lab["test_harness_code"]
 
+    if project_files and lab_id in HARNESS_BY_LAB:
+        modules = [f["path"][:-3].replace("/", ".") for f in project_files
+                   if f["path"].endswith(".py") and not f["path"].endswith("/__init__.py")]
+        harness_src = "import importlib\n" + "\n".join(
+            f"importlib.import_module({module!r})" for module in modules
+        ) + "\n" + harness_src
+        checks = PROJECT_CHECKS[lab_id]
+        harness_src += "\ntry:\n" + "\n".join("    " + line for line in checks.strip().splitlines())
+        harness_src += '''
+except Exception as exc:
+    print(json.dumps({"passed": False, "detected_rule_codes": ["PROJECT-INTEGRATION"],
+        "stdout": f"[FAIL] 项目入口或配套文件回归失败：{type(exc).__name__}: {exc}"}, ensure_ascii=False))
+'''
+
     t0 = time.perf_counter()
 
     with tempfile.TemporaryDirectory(prefix="devsandbox_run_") as tmpdir:
@@ -324,7 +384,9 @@ def run_isolated_harness(lab_id: str, candidate_code: str, project_files=None) -
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_text(str(item.get("content", "")), encoding="utf-8")
         if not (tmp / "candidate.py").exists():
-            (tmp / "candidate.py").write_text(candidate_code, encoding="utf-8")
+            entry = primary_file_path(get_lab_by_id(lab_id) or {})
+            source = f"from {entry[:-3].replace('/', '.')} import *\n" if project_files and entry != "candidate.py" else candidate_code
+            (tmp / "candidate.py").write_text(source, encoding="utf-8")
         for pkg in list(tmp.rglob("*.py")):
             parent = pkg.parent
             while parent != tmp:
@@ -372,13 +434,24 @@ def run_isolated_harness(lab_id: str, candidate_code: str, project_files=None) -
             }
 
         raw_out = (proc.stdout or "").strip().splitlines()
-        for line in reversed(raw_out):
+        reports = []
+        for line in raw_out:
             try:
                 parsed = json.loads(line)
-                parsed["isolation_label"] = ISOLATION_LABEL
-                return parsed
+                if isinstance(parsed, dict) and isinstance(parsed.get("passed"), bool):
+                    reports.append(parsed)
             except json.JSONDecodeError:
                 continue
+        if reports:
+            result = {}
+            for report in reports:
+                result.update(report)
+            result["passed"] = all(r["passed"] for r in reports)
+            result["detected_rule_codes"] = sorted({code for r in reports for code in r.get("detected_rule_codes", [])})
+            result["stdout"] = "\n".join(r.get("stdout", "") for r in reports)
+            result["isolation_label"] = ISOLATION_LABEL
+            result["project_execution"] = bool(project_files)
+            return result
 
         return {
             "passed": False,

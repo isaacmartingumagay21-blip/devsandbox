@@ -48,7 +48,7 @@ app.include_router(learning.router)
 
 @app.get("/health")
 def health() -> dict:
-    return {"status": "ok", "release": "training-focus-v1", "commit": os.getenv("RENDER_GIT_COMMIT", "local")}
+    return {"status": "ok", "release": "diagnosis-workspace-v1", "commit": os.getenv("RENDER_GIT_COMMIT", "local")}
 
 
 FRONTEND_DIST = BACKEND_DIR.parent / "frontend" / "dist"

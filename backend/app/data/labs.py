@@ -81,7 +81,7 @@ def claim_coupon(db_path: str, user_id: str, coupon_id: int) -> bool:
             {
                 "path": "app/api.py",
                 "editable": False,
-                "content": '''"""HTTP 网关层（只读参考）：接收营销秒杀领券请求并委托给 service.claim_coupon。"""
+                "content": '''"""HTTP 网关层：接收营销秒杀领券请求并委托给 service.claim_coupon。"""
 
 from app.config import DB_PATH
 from app.service import claim_coupon
@@ -102,7 +102,7 @@ def post_claim_coupon(request_body: dict) -> dict:
             {
                 "path": "app/models.py",
                 "editable": False,
-                "content": '''"""SQLite 表结构定义（只读参考）。"""
+                "content": '''"""SQLite 表结构定义。"""
 
 SCHEMA_DDL = """
 CREATE TABLE IF NOT EXISTS coupons (
@@ -121,7 +121,7 @@ CREATE TABLE IF NOT EXISTS claims (
             {
                 "path": "app/config.py",
                 "editable": False,
-                "content": '''"""数据库与连接配置（只读参考）。"""
+                "content": '''"""数据库与连接配置。"""
 
 import sqlite3
 
@@ -254,7 +254,7 @@ def query_user_orders(
             {
                 "path": "app/api.py",
                 "editable": False,
-                "content": '''"""订单查询路由层（只读参考）。"""
+                "content": '''"""订单查询路由层。"""
 
 from app.audit import write_audit_log
 from app.repository import query_user_orders
@@ -272,7 +272,7 @@ def get_orders_handler(query_params: dict) -> dict:
             {
                 "path": "app/audit.py",
                 "editable": False,
-                "content": '''"""安全审计日志规范（只读参考）：禁止输出未脱敏的 11 位个人手机号。"""
+                "content": '''"""安全审计日志规范：禁止输出未脱敏的 11 位个人手机号。"""
 
 import re
 
@@ -288,7 +288,7 @@ def write_audit_log(message: str) -> None:
             {
                 "path": "app/schema.sql",
                 "editable": False,
-                "content": '''-- 订单数据表结构（只读参考）
+                "content": '''-- 订单数据表结构
 CREATE TABLE IF NOT EXISTS orders (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     username TEXT NOT NULL,
@@ -431,7 +431,7 @@ class RefundPolicyService:
             {
                 "path": "app/gateway.py",
                 "editable": False,
-                "content": '''"""网关接入层（只读参考）：调用 RefundPolicyService 并透传状态码。"""
+                "content": '''"""网关接入层：调用 RefundPolicyService 并透传状态码。"""
 
 import time
 from app.policy_service import RefundPolicyService
@@ -451,7 +451,7 @@ def post_refund_eligibility(payload: dict) -> dict:
             {
                 "path": "app/errors.py",
                 "editable": False,
-                "content": '''"""标准返回状态码契约（只读参考）。"""
+                "content": '''"""标准返回状态码契约。"""
 
 HTTP_OK = 200
 HTTP_BAD_REQUEST = 400
@@ -541,6 +541,21 @@ class RefundPolicyService:
 ''',
     },
 }
+
+
+def primary_file_path(lab: Dict) -> str:
+    """Server-side compatibility entry; never used to restrict the learner's edits."""
+    return next((f["path"] for f in lab.get("project_files", []) if f.get("editable")), "candidate.py")
+
+
+def workspace_files(lab: Dict, saved_files=None) -> List[Dict]:
+    """All visible project sources are editable, including legacy context files."""
+    saved = {f["path"]: f for f in (saved_files or [])}
+    return [
+        {"path": f["path"], "editable": True,
+         "content": saved.get(f["path"], f).get("content", "")}
+        for f in lab.get("project_files", [])
+    ]
 
 
 def _row_to_lab_dict(row: Dict) -> Dict:

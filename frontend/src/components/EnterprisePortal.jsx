@@ -440,25 +440,25 @@ export default function EnterprisePortal({
     let n = 1;
     let path = `app/new_module_${n}.py`;
     while (customProjectFiles.some((f) => f.path === path)) path = `app/new_module_${++n}.py`;
-    setCustomProjectFiles((prev) => [...prev, { path, editable: true, content: "" }]);
+    setCustomProjectFiles((prev) => [...prev, { path, editable: false, content: "" }]);
     setActiveCustomFile(path);
   };
   const importCustomFiles = async (files) => {
     const imported = await Promise.all(Array.from(files).filter((f) => f.name.endsWith(".py")).map(async (file) => ({
       path: (file.webkitRelativePath || file.name).replace(/^[^/]+\//, "").replace(/\\/g, "/"),
-      editable: true,
+      editable: false,
       content: await file.text(),
     })));
     if (!imported.length) return;
     setCustomProjectFiles((prev) => {
       const merged = new Map(prev.map((f) => [f.path, f]));
-      imported.forEach((f) => merged.set(f.path, f));
+      imported.forEach((f) => merged.set(f.path, { ...f, editable: merged.get(f.path)?.editable || false }));
       return Array.from(merged.values());
     });
     setActiveCustomFile(imported[0].path);
   };
   const generateCustomTests = () => {
-    const files = customProjectFiles.filter((f) => f.editable);
+    const files = customProjectFiles;
     const rows = ["\"\"\"自动生成的验收测试草稿：先验证模块可导入、公开函数/类存在，再按需求补充业务输入与预期结果。\"\"\"", "import importlib", ""];
     files.forEach((f, index) => {
       const moduleName = f.path.replace(/\.py$/, "").replace(/\\/g, "/").replace(/\//g, ".").replace(/(^|\.)__init__$/, "").replace(/^\.+|\.+$/g, "");
@@ -636,7 +636,7 @@ export default function EnterprisePortal({
                       <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
                         <div>
                           <label className="text-xs font-semibold text-neutral-800">项目文件</label>
-                          <p className="mt-0.5 text-[11px] text-neutral-500">可导入多个 Python 文件，并设置学生可修改或只读参考。</p>
+                          <p className="mt-0.5 text-[11px] text-neutral-500">所有项目源码均向学生开放修改；验收脚本单独保管。接口入口仅用于兼容单文件提交。</p>
                         </div>
                         <div className="flex gap-2">
                           <label className="cursor-pointer rounded-md border border-neutral-300 bg-white px-2.5 py-1.5 text-xs font-medium hover:bg-neutral-50">
@@ -655,7 +655,7 @@ export default function EnterprisePortal({
                           {customProjectFiles.map((f) => (
                             <div key={f.path} className={`flex items-center gap-1 rounded-md border px-2 py-1 ${activeCustomFile === f.path ? "border-neutral-800 bg-white" : "border-neutral-200 bg-white"}`}>
                               <button type="button" onClick={() => setActiveCustomFile(f.path)} className="max-w-36 truncate font-mono text-[11px]">{f.path}</button>
-                              <button type="button" onClick={() => setCustomProjectFiles((prev) => prev.map((item) => item.path === f.path ? { ...item, editable: !item.editable } : item))} className={`rounded px-1 py-0.5 text-[10px] ${f.editable ? "bg-emerald-100 text-emerald-800" : "bg-neutral-200 text-neutral-600"}`}>{f.editable ? "待修改目标" : "只读上下文"}</button>
+                              <button type="button" onClick={() => setCustomProjectFiles((prev) => prev.map((item) => item.path === f.path ? { ...item, editable: true } : { ...item, editable: false }))} className={`rounded px-1 py-0.5 text-[10px] ${f.editable ? "bg-emerald-100 text-emerald-800" : "bg-neutral-200 text-neutral-600"}`}>{f.editable ? "接口入口" : "项目源码"}</button>
                               {customProjectFiles.length > 1 && <button type="button" aria-label={`删除 ${f.path}`} onClick={() => { setCustomProjectFiles((prev) => prev.filter((item) => item.path !== f.path)); if (activeCustomFile === f.path) setActiveCustomFile(customProjectFiles.find((item) => item.path !== f.path)?.path || ""); }} className="px-1 text-neutral-400 hover:text-red-600">×</button>}
                             </div>
                           ))}
@@ -666,7 +666,7 @@ export default function EnterprisePortal({
                             if (!/^[A-Za-z_]\w*(?:\/[A-Za-z_]\w*)*\.py$/.test(path) || customProjectFiles.some((f) => f.path === path && f.path !== selectedCustomFile.path)) { e.target.value = selectedCustomFile.path; onShowToast?.("请输入不重复的 Python 模块路径，如 app/service.py", "error"); return; }
                             setCustomProjectFiles((prev) => prev.map((f) => f.path === selectedCustomFile.path ? { ...f, path } : f)); setActiveCustomFile(path);
                           }} /></div>
-                          <textarea rows={10} value={selectedCustomFile.content} onChange={(e) => updateCustomFile({ content: e.target.value })}  className={`w-full p-3 font-mono text-xs leading-relaxed text-neutral-100 ${selectedCustomFile.editable ? "bg-neutral-950" : "bg-neutral-900 text-neutral-400"}`} />
+                          <textarea rows={10} value={selectedCustomFile.content} onChange={(e) => updateCustomFile({ content: e.target.value })}  className={`w-full p-3 font-mono text-xs leading-relaxed text-neutral-100 bg-neutral-950`} />
                         </div>}
                       </div>
                     </div>

@@ -6,7 +6,7 @@ from typing import Dict, Optional
 from fastapi import APIRouter, Depends, HTTPException
 
 from app.config import ISOLATION_LABEL
-from app.data.labs import PROJECT_STATE_PIPELINES, get_all_labs_dict, get_lab_by_id
+from app.data.labs import PROJECT_STATE_PIPELINES, get_all_labs_dict, get_lab_by_id, primary_file_path, workspace_files
 from app.database import db_session, new_id, utc_now_iso
 from app.engine.auth import get_current_user
 from app.engine.agents import (
@@ -64,9 +64,7 @@ def list_labs() -> Dict:
                 "default_weights": lab["default_weights"],
                 "brief": lab["brief"],
                 "incident_logs": lab["incident_logs"],
-                "starter_code": lab["starter_code"],
-                "project_files": lab.get("project_files", []),
-                "reference_code": lab["reference_code"],
+                "project_files": workspace_files(lab),
                 "is_custom": bool(lab.get("is_custom", False)),
             }
         )
@@ -149,12 +147,21 @@ def _serialize_session(bundle: Dict) -> Dict:
     telemetry = get_session_telemetry(row["id"])
     latest_report = json.loads(row["latest_report_json"] or "{}")
     latest_sub = subs[0] if subs else None
-    recalled_decisions = detect_deprecated_code_patterns(row["current_code"], row["lab_id"], record_hit=False)
+    # A matching past repair can contain the answer. Reveal it only after a learner
+    # explicitly requests coaching; an exam must not preload it at all.
+    recalled_decisions = (
+        detect_deprecated_code_patterns(row["current_code"], row["lab_id"], record_hit=False)
+        if row["mode"] == "training" and row["hint_level_used"] > 0 else []
+    )
     intern_memory = get_intern_memory_state(row.get("user_id", ""))
 
-    saved_files = {f["path"]: f for f in json.loads(row.get("project_files_json") or "[]")}
-    project_files = [{**f, "content": saved_files.get(f["path"], f).get("content", "")} if f.get("editable") else dict(f) for f in lab.get("project_files", [])]
-    current_code = next((f["content"] for f in project_files if f.get("editable")), row["current_code"]) if saved_files else row["current_code"]
+    saved_files = json.loads(row.get("project_files_json") or "[]")
+    project_files = workspace_files(lab, saved_files)
+    if not saved_files:
+        for f in project_files:
+            if f["path"] == primary_file_path(lab):
+                f["content"] = row["current_code"]
+    current_code = project_files[0]["content"] if project_files else row["current_code"]
     return {
         "session_id": row["id"],
         "task_id": row["task_id"],
@@ -169,10 +176,8 @@ def _serialize_session(bundle: Dict) -> Dict:
         "status": row["status"],
         "brief": row["custom_brief"] or lab["brief"],
         "incident_logs": lab["incident_logs"],
-        "starter_code": lab["starter_code"],
         "project_files": project_files,
-        "starter_project_files": lab.get("project_files", []),
-        "reference_code": lab["reference_code"] if row["mode"] == "training" else None,
+        "starter_project_files": workspace_files(lab),
         "current_code": current_code,
         "messages": json.loads(row["messages_json"] or "[]"),
         "hint_level_used": row["hint_level_used"],
@@ -381,6 +386,12 @@ def submit_code(session_id: str, req: SubmitCodeRequest, current_user: Dict = De
     messages = json.loads(row["messages_json"] or "[]")
     round_no = (prev_subs[0]["round_no"] + 1) if prev_subs else 1
     submitted_files = req.project_files or []
+    if not submitted_files:
+        # Legacy clients may submit one function, but cannot bypass project integration.
+        submitted_files = workspace_files(lab, json.loads(row.get("project_files_json") or "[]"))
+        for f in submitted_files:
+            if f["path"] == primary_file_path(lab):
+                f["content"] = req.code
     if submitted_files:
         expected = {f["path"]: f for f in lab.get("project_files", [])}
         supplied = {str(f.get("path", "")): f for f in submitted_files}
@@ -388,12 +399,12 @@ def submit_code(session_id: str, req: SubmitCodeRequest, current_user: Dict = De
             raise HTTPException(status_code=400, detail="提交文件必须与课题项目目录一致。")
         clean_files = []
         for path, original in expected.items():
-            content = supplied[path].get("content", "") if original.get("editable") else original.get("content", "")
+            content = supplied[path].get("content", "")
             if not isinstance(content, str) or len(content) > 200_000:
                 raise HTTPException(status_code=400, detail="项目文件必须为文本且不超过 200 KB。")
-            clean_files.append({**original, "content": content})
+            clean_files.append({"path": path, "editable": True, "content": content})
         submitted_files = clean_files
-        primary = next((f["content"] for f in clean_files if f["editable"]), req.code)
+        primary = next((f["content"] for f in clean_files if f["path"] == primary_file_path(lab)), req.code)
         stored_code = primary
         review_code = "\n\n".join(f"# --- {f['path']} ---\n{f['content']}" for f in clean_files if f["editable"])
     else:
@@ -402,7 +413,8 @@ def submit_code(session_id: str, req: SubmitCodeRequest, current_user: Dict = De
         review_code = req.code
     if submitted_files:
         stored_code = review_code
-    diff_text = compute_unified_diff(lab["starter_code"], review_code)
+    starter_review = "\n\n".join(f"# --- {f['path']} ---\n{f['content']}" for f in workspace_files(lab)) if submitted_files else lab["starter_code"]
+    diff_text = compute_unified_diff(starter_review, review_code)
     stage_deliverables = json.loads(row.get("stage_deliverables_json") or "{}")
 
     if submitted_files:
@@ -410,11 +422,22 @@ def submit_code(session_id: str, req: SubmitCodeRequest, current_user: Dict = De
             conn.execute("UPDATE sessions SET project_files_json = ? WHERE id = ?", (json.dumps(submitted_files, ensure_ascii=False), session_id))
 
     # 1. Zero-Token Gatekeeper (AST + Regex secrets + signature)
-    gate_parts = [run_zero_token_gate(f["content"]) for f in submitted_files if f["editable"]] if submitted_files else [run_zero_token_gate(req.code, lab.get("required_symbols"))]
-    if submitted_files and lab.get("required_symbols"):
-        symbol_gate = run_zero_token_gate(review_code, lab.get("required_symbols"))
-        if not symbol_gate["passed"]:
-            gate_parts.append(symbol_gate)
+    gate_parts = []
+    if submitted_files:
+        for f in submitted_files:
+            if f["path"].endswith(".py") and f["content"].strip():
+                part = run_zero_token_gate(f["content"])
+                for issue in part["issues"]:
+                    issue["path"] = f["path"]
+                    issue["plain_explanation"] = f"{f['path']}: {issue['plain_explanation']}"
+                gate_parts.append(part)
+        python_code = "\n\n".join(f["content"] for f in submitted_files if f["path"].endswith(".py"))
+        if lab.get("required_symbols"):
+            symbol_gate = run_zero_token_gate(python_code, lab["required_symbols"])
+            if not symbol_gate["passed"]:
+                gate_parts.append(symbol_gate)
+    else:
+        gate_parts = [run_zero_token_gate(req.code, lab.get("required_symbols"))]
     gate_res = {"passed": all(g["passed"] for g in gate_parts), "issues": [i for g in gate_parts for i in g.get("issues", [])], "estimated_saved_tokens": sum(g.get("estimated_saved_tokens", 0) for g in gate_parts)}
     if not gate_res["passed"]:
         saved_tok = int(gate_res["estimated_saved_tokens"])
@@ -467,7 +490,7 @@ def submit_code(session_id: str, req: SubmitCodeRequest, current_user: Dict = De
         }
     else:
         # 2. Process-Isolated Test Harness
-        sandbox_res = run_isolated_harness(lab["id"], primary, (submitted_files or None) if lab.get("is_custom") else None)
+        sandbox_res = run_isolated_harness(lab["id"], primary, submitted_files or None)
         # 3. Multi-Agent Code Review
         agent_review = architect_code_review(
             session_id=session_id,

@@ -134,10 +134,10 @@ def create_custom_lab(req: CreateCustomLabRequest, _user: Dict = Depends(require
         normalized_files.append({"path": path, "editable": bool(item.get("editable", True)), "content": content})
     editable_files = [f for f in normalized_files if f["editable"]]
     if not editable_files:
-        raise HTTPException(status_code=400, detail="至少需要一个可修改的目标文件。")
+        raise HTTPException(status_code=400, detail="请指定一个接口入口，以兼容单文件提交。")
     starter_code = editable_files[0]["content"]
     try:
-        for f in editable_files:
+        for f in normalized_files:
             ast.parse(f["content"])
         starter_tree = ast.parse(starter_code)
     except SyntaxError as exc:
