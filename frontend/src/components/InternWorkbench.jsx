@@ -30,6 +30,7 @@ import TelemetryDrawer from "./TelemetryDrawer";
 import { renderInlineCode } from "../utils/inlineCode";
 import WorkstationFlow from "./WorkstationFlow";
 import TrainingSupport from "./LearningCareerPanel";
+import { getStageWritingGuide, resolveStageDraft, stageDraftKey } from "../utils/stageWritingGuide";
 
 const SESSION_STORAGE_KEY = "devsandbox_active_session_id";
 
@@ -52,10 +53,6 @@ const QUICK_QUESTIONS_BY_LAB = {
 };
 
 
-function getWritingOutline(stageName = "") {
-  if (stageName.includes("排障")) return "一、故障现象\n（发生了什么？哪些数据说明存在问题？）\n\n二、根因分析\n（问题出在哪段流程？为什么会发生？）\n\n三、修复方案\n（准备改哪里？如何保持原有接口可用？）\n\n四、验证方法\n（用哪些正常、边界或并发场景证明修复有效？）\n";
-  return "一、任务目标\n（要解决什么业务问题？）\n\n二、接口与实现方案\n（输入、输出与模块如何配合？）\n\n三、边界与异常处理\n（哪些输入需要拒绝？失败时如何返回？）\n\n四、验收方法\n（用哪些具体场景检查结果？）\n";
-}
 const PRACTICE_INFO = {
   completed: { title: "修复优惠券超卖", description: "从线上告警定位并发问题，修复库存扣减逻辑。", skills: "日志排查 · 并发控制 · 回归验证" },
   half_completed: { title: "改造订单查询接口", description: "接手已有代码，补齐查询功能与数据安全保护。", skills: "代码阅读 · SQL 安全 · 数据脱敏" },
@@ -98,6 +95,14 @@ export default function InternWorkbench({
 
   // Per-stage deliverable editor state
   const [deliverableText, setDeliverableText] = useState("");
+  const deliverableDraftsRef = useRef(new Map());
+  const updateDeliverableDraft = (value) => {
+    const stage = session?.pipeline_stages?.[activeStageIdx];
+    if (session?.session_id && stage) {
+      deliverableDraftsRef.current.set(stageDraftKey(session.session_id, stage), value);
+    }
+    setDeliverableText(value);
+  };
   const [loadingDeliverable, setLoadingDeliverable] = useState(false);
   const [elapsedDeliverableSec, setElapsedDeliverableSec] = useState(0);
 
@@ -151,7 +156,7 @@ export default function InternWorkbench({
     if (!session?.pipeline_stages) return;
     const stName = session.pipeline_stages[activeStageIdx];
     if (!stName) return;
-    const saved = session.stage_deliverables?.[stName]?.content || getWritingOutline(stName);
+    const saved = resolveStageDraft(deliverableDraftsRef.current, session.session_id, stName, session.stage_deliverables?.[stName]?.content);
     setDeliverableText(saved);
   }, [session?.session_id, session?.stage_deliverables, activeStageIdx, session?.pipeline_stages]);
 
@@ -743,6 +748,7 @@ export default function InternWorkbench({
   const stageLabel = (name) => session.lab_id?.startsWith("lab_custom_") && name?.includes("压测") ? "业务与边界验证" : name;
   const currentStageKind = getStageKind(currentStageName);
   const currentStageWeight = session.weights?.[currentStageName] ?? 0;
+  const writingGuide = getStageWritingGuide(currentStageName);
 
   const latestSub = session.latest_submission;
   const review = latestSub?.agent_review || {};
@@ -1013,7 +1019,7 @@ export default function InternWorkbench({
                 <div className="flex items-center gap-2">
                   <FileText className="h-4 w-4 text-neutral-600" strokeWidth={1.6} />
                   <h3 className="text-sm font-semibold text-neutral-900">
-                    {currentStageName.includes("排障") ? "编写排障报告" : "编写本阶段方案"}
+                    {writingGuide.title}
                   </h3>
                   <span className="rounded-md bg-neutral-100 px-2 py-0.5 text-xs font-medium tabular-nums text-neutral-700">
                     占总分权重 {currentStageWeight}%
@@ -1022,23 +1028,23 @@ export default function InternWorkbench({
                 <button
                   type="button"
                   onClick={() =>
-                    setDeliverableText(getWritingOutline(currentStageName))
+                    updateDeliverableDraft(writingGuide.outline)
                   }
                   className="rounded-lg border border-neutral-200 bg-neutral-50 px-2.5 py-1 text-xs font-medium text-neutral-700 transition-colors hover:bg-neutral-100"
                 >
-                  恢复写作提纲
+                  恢复本阶段提纲
                 </button>
               </div>
 
               <p className="mt-2 text-xs leading-relaxed text-neutral-600">
-                结合左侧任务材料，按提纲写清你的判断、方案和验证方法。提交后将获得评分与改进建议。
+                {writingGuide.description}
               </p>
 
               <textarea
                 rows={14}
                 value={deliverableText}
-                onChange={(e) => setDeliverableText(e.target.value)}
-                placeholder="在此编写规范化的工程交付文本（分条说明目标、契约参数、边界条件与异常返回）"
+                onChange={(e) => updateDeliverableDraft(e.target.value)}
+                placeholder={writingGuide.placeholder}
                 className="mt-3 w-full rounded-lg border border-neutral-300 bg-neutral-50/40 p-3.5 text-xs leading-relaxed text-neutral-900 focus:border-neutral-900 focus:bg-white focus:outline-none"
               />
 
