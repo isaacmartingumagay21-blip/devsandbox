@@ -59,3 +59,30 @@ def test_unverifiable_semantic_candidate_is_not_rendered(monkeypatch):
     assert not result['citations']
     assert not result['citation_integrity']
 
+def test_cold_vector_index_returns_without_waiting(monkeypatch,tmp_path):
+    import threading,time
+    init_db();hr._indexes.clear()
+    monkeypatch.setenv('RETRIEVAL_MODEL_DIR',str(tmp_path))
+    monkeypatch.setenv('RETRIEVAL_VECTORS','1')
+    release=threading.Event();started=threading.Event()
+    def blocked_build(*args):
+        started.set()
+        release.wait(3)
+        return args[1]
+    monkeypatch.setattr(hr,'_build_dense',blocked_build)
+    t=time.perf_counter()
+    try:
+        result=hr.search('CWE-89')
+        assert result['vector_status']=='warming'
+        assert time.perf_counter()-t<1
+        assert started.wait(1)
+        # Subsequent requests also do not wait behind the inference job.
+        t=time.perf_counter();hr.search('CWE-89')
+        assert time.perf_counter()-t<1
+    finally:
+        release.set()
+        with hr._lock:
+            jobs=list(hr._pending.values())
+            hr._pending.clear()
+        for job in jobs:job.result(timeout=5)
+
