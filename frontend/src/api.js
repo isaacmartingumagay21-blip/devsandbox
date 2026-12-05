@@ -65,8 +65,6 @@ export const api = {
   saveLearningProfile: (payload) => request("/learning/profile", { method: "PUT", body: JSON.stringify(payload) }),
   submitDiagnostic: (answers) => request("/learning/diagnostic", { method: "POST", body: JSON.stringify({ answers }) }),
   saveLearningPlan: () => request("/learning/plan", { method: "POST" }),
-  getCareerEnterprise: () => request("/learning/enterprise"),
-  createCareerJob: (payload) => request("/learning/jobs", { method: "POST", body: JSON.stringify(payload) }),
   getEvidencePackage: (sessionId) => request(`/intern/sessions/${sessionId}/evidence-package`),
 
   // Enterprise

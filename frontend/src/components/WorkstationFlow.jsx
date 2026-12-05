@@ -1,6 +1,6 @@
 import React from "react";
 import { CheckCircle2, Download, FileCheck2 } from "lucide-react";
-import { downloadEvidence } from "./LearningCareerPanel";
+import { downloadEvidence } from "../utils/evidence";
 
 export default function WorkstationFlow({ state, sessionId, onShowToast }) {
   if (!state) return null;

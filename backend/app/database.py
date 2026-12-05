@@ -233,21 +233,10 @@ CREATE INDEX IF NOT EXISTS idx_submissions_session ON submissions(session_id, ro
 
 CREATE TABLE IF NOT EXISTS learning_profiles (
     user_id TEXT PRIMARY KEY,
-    target_role TEXT NOT NULL DEFAULT 'backend',
+    focus_skills_json TEXT NOT NULL DEFAULT '[]',
     weekly_hours INTEGER NOT NULL DEFAULT 3,
-    share_with_enterprise INTEGER NOT NULL DEFAULT 0,
     diagnostic_json TEXT NOT NULL DEFAULT '{}',
     updated_at TEXT NOT NULL
-);
-CREATE TABLE IF NOT EXISTS career_jobs (
-    id TEXT PRIMARY KEY,
-    title TEXT NOT NULL,
-    role_id TEXT NOT NULL,
-    description TEXT NOT NULL,
-    requirements_json TEXT NOT NULL,
-    source_kind TEXT NOT NULL,
-    created_by TEXT NOT NULL,
-    created_at TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS learning_plan_runs (
     id TEXT PRIMARY KEY,
@@ -296,6 +285,10 @@ def _create_schema_and_seed(conn: sqlite3.Connection) -> None:
         conn.execute("ALTER TABLE sessions ADD COLUMN stage_deliverables_json TEXT NOT NULL DEFAULT '{}'")
     if "supervisor_submission_id" not in sess_cols:
         conn.execute("ALTER TABLE sessions ADD COLUMN supervisor_submission_id TEXT NOT NULL DEFAULT ''")
+    # Existing profiles may still have retired recruitment fields; do not expose or use them.
+    profile_cols = {r[1] for r in conn.execute("PRAGMA table_info(learning_profiles)")}
+    if "focus_skills_json" not in profile_cols:
+        conn.execute("ALTER TABLE learning_profiles ADD COLUMN focus_skills_json TEXT NOT NULL DEFAULT '[]'")
     task_cols = {r[1] for r in conn.execute("PRAGMA table_info(tasks)")}
     if "competency_tags_json" not in task_cols:
         conn.execute("ALTER TABLE tasks ADD COLUMN competency_tags_json TEXT NOT NULL DEFAULT '[]'")
@@ -324,8 +317,6 @@ def _create_schema_and_seed(conn: sqlite3.Connection) -> None:
         if col_name not in norm_cols:
             conn.execute(f"ALTER TABLE enterprise_norms ADD COLUMN {col_name} {col_ddl}")
     now = utc_now_iso()
-    from app.data.career import seed_jobs
-    seed_jobs(conn, now)
 
     # Seed ready-to-use demo student & enterprise accounts if not present
     if conn.execute("SELECT COUNT(*) FROM users").fetchone()[0] == 0:

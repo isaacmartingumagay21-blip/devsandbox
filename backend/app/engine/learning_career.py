@@ -1,10 +1,10 @@
-"""Evidence-based training recommendations and explicit prototype job matching rules."""
+"""Training recommendations from actual submissions; optional questions never gate practice."""
 
 import hashlib
 import json
 from typing import Dict
 
-from app.data.career import DIAGNOSTIC, LAB_SKILLS, ROLES, SKILLS
+from app.data.career import DIAGNOSTIC, LAB_SKILLS, SKILLS
 from app.database import db_session, new_id, utc_now_iso
 
 
@@ -14,42 +14,43 @@ def digest(value):
 
 def public_catalog():
     return {"skills": [{"id": key, "title": value} for key, value in SKILLS.items()],
-            "roles": [{"id": key, **value} for key, value in ROLES.items()],
             "diagnostic": [{k: v for k, v in q.items() if k not in ("answer", "feedback")} for q in DIAGNOSTIC]}
 
 
 def profile_for(user_id):
     with db_session() as conn:
-        row = conn.execute("SELECT * FROM learning_profiles WHERE user_id=?", (user_id,)).fetchone()
+        row = conn.execute("SELECT focus_skills_json,weekly_hours,diagnostic_json,updated_at FROM learning_profiles WHERE user_id=?", (user_id,)).fetchone()
     if not row:
-        return {"target_role": "backend", "weekly_hours": 3, "share_with_enterprise": False, "diagnostic": {}}
-    item = dict(row)
-    item["share_with_enterprise"] = bool(item["share_with_enterprise"])
-    item["diagnostic"] = json.loads(item.pop("diagnostic_json"))
-    return item
+        return {"focus_skills": [], "weekly_hours": 3, "diagnostic": {}}
+    diagnostic = json.loads(row["diagnostic_json"] or "{}")
+    if diagnostic:
+        diagnostic = {"items": [{k: value for k, value in item.items() if k in ("question_id", "skill", "correct", "feedback")} for item in diagnostic.get("items", [])],
+                      "completed_at": diagnostic.get("completed_at"), "note": "可选练习热身，仅作提示参考，实际实训记录优先。"}
+    return {"focus_skills": json.loads(row["focus_skills_json"] or "[]"), "weekly_hours": row["weekly_hours"],
+            "diagnostic": diagnostic, "updated_at": row["updated_at"]}
 
 
 def save_profile(user_id, req):
-    if req.target_role not in ROLES:
-        raise ValueError("请选择已有岗位方向")
+    if any(skill not in SKILLS for skill in req.focus_skills):
+        raise ValueError("训练重点无效")
     with db_session() as conn:
-        conn.execute("INSERT INTO learning_profiles (user_id,target_role,weekly_hours,share_with_enterprise,updated_at) VALUES (?,?,?,?,?) "
-                     "ON CONFLICT(user_id) DO UPDATE SET target_role=excluded.target_role,weekly_hours=excluded.weekly_hours,"
-                     "share_with_enterprise=excluded.share_with_enterprise,updated_at=excluded.updated_at",
-                     (user_id, req.target_role, req.weekly_hours, int(req.share_with_enterprise), utc_now_iso()))
+        conn.execute("INSERT INTO learning_profiles (user_id,focus_skills_json,weekly_hours,updated_at) VALUES (?,?,?,?) "
+                     "ON CONFLICT(user_id) DO UPDATE SET focus_skills_json=excluded.focus_skills_json,weekly_hours=excluded.weekly_hours,updated_at=excluded.updated_at",
+                     (user_id, json.dumps(list(dict.fromkeys(req.focus_skills))), req.weekly_hours, utc_now_iso()))
     return profile_for(user_id)
 
 
 def score_diagnostic(user_id, answers):
-    if set(answers) != {q["id"] for q in DIAGNOSTIC}:
-        raise ValueError("请完成全部六道测评题")
+    questions = {q["id"]: q for q in DIAGNOSTIC}
+    if not answers or any(key not in questions for key in answers):
+        raise ValueError("可选择任意题目作答；请先回答至少一题")
     items = []
-    for q in DIAGNOSTIC:
-        if answers[q["id"]] not in {opt["id"] for opt in q["options"]}:
-            raise ValueError("测评选项无效")
-        correct = answers[q["id"]] == q["answer"]
-        items.append({"skill": q["skill"], "correct": correct, "score": 60 if correct else 20, "feedback": q["feedback"]})
-    result = {"items": items, "completed_at": utc_now_iso(), "note": "六道基础题仅用于安排起点，不替代实训、考核或招聘评价。"}
+    for key, answer in answers.items():
+        q = questions[key]
+        if answer not in {opt["id"] for opt in q["options"]}:
+            raise ValueError("练习选项无效")
+        items.append({"question_id": key, "skill": q["skill"], "correct": answer == q["answer"], "feedback": q["feedback"]})
+    result = {"items": items, "completed_at": utc_now_iso(), "note": "可选练习热身，仅作提示参考；无需做完全部题目，不计入实训评分。"}
     with db_session() as conn:
         conn.execute("INSERT INTO learning_profiles (user_id,diagnostic_json,updated_at) VALUES (?,?,?) "
                      "ON CONFLICT(user_id) DO UPDATE SET diagnostic_json=excluded.diagnostic_json,updated_at=excluded.updated_at",
@@ -74,7 +75,7 @@ def _observations(user_id):
         qa_score = qa.get("understanding_score")
         passed = bool(r["gate_passed"] and r["sandbox_passed"] and not json.loads(r["redline_violations_json"] or "[]"))
         bound_approval = r["supervisor_decision"] == "approved" and r["supervisor_submission_id"] == r["submission_id"]
-        # A training reference/hint is useful for practice, not independent employment proof.
+        # Guided practice is kept separate from independently reviewed training evidence.
         independent = passed and r["mode"] == "exam" and bound_approval and qa_score is not None and qa_score >= 70 and not qa.get("offline_fallback") and not review.get("offline_fallback")
         quality = "主管复核考核" if independent else "实训参考证据"
         source = {"session_id": r["id"], "task_id": r["task_id"], "submission_id": r["submission_id"], "round_no": r["round_no"],
@@ -110,79 +111,53 @@ def _observations(user_id):
 def build_dashboard(user_id):
     profile = profile_for(user_id)
     observed, portfolio = _observations(user_id)
-    diagnostic = {i["skill"]: i for i in profile["diagnostic"].get("items", [])}
-    requirements = ROLES[profile["target_role"]]["requirements"]
-    rows = []
-    for skill, label in SKILLS.items():
+    warmup = {item["skill"]: item for item in profile["diagnostic"].get("items", [])}
+    rows, priority = [], {}
+    for skill, title in SKILLS.items():
         obs = observed.get(skill)
-        baseline = diagnostic.get(skill)
-        effective = obs["score"] if obs else baseline["score"] if baseline else None
-        rows.append({"id": skill, "title": label, "score": obs["score"] if obs else None,
-                     "diagnostic_score": baseline["score"] if baseline else None, "target": requirements.get(skill),
-                     "gap": max(0, requirements.get(skill, 0) - (effective or 0)) if skill in requirements else 0,
-                     "state": "已复核" if obs and obs["verified"] else "有实训证据" if obs else "仅初测" if baseline else "待验证",
-                     "evidence": obs, "feedback": baseline["feedback"] if baseline else "先完成基础测评或实训，建立能力证据。"})
+        score = obs["score"] if obs else None
+        priority[skill] = max(0, 70-score) + (40 if score < 70 else 10) if obs else 40
+        if skill in profile["focus_skills"]:
+            priority[skill] += 50
+        # Optional question feedback is a small tie-breaker only when no actual evidence exists.
+        if not obs and skill in warmup and not warmup[skill]["correct"]:
+            priority[skill] += 5
+        rows.append({"id": skill, "title": title, "score": score,
+                     "state": "已复核" if obs and obs["verified"] else "待补强" if obs and score < 70 else "有实训证据" if obs else "待验证",
+                     "evidence": obs, "feedback": obs["note"] if obs else "通过实际任务建立证据；无需先完成测评。"})
     with db_session() as conn:
         tasks = [dict(r) for r in conn.execute("SELECT id,title,lab_id,mode,competency_tags_json FROM tasks "
                                               "ORDER BY CASE WHEN id LIKE 'task_default_%' THEN 0 ELSE 1 END,created_at,id")]
-        jobs = [dict(r) for r in conn.execute("SELECT * FROM career_jobs ORDER BY source_kind,created_at DESC,id")]
         saved = conn.execute("SELECT id,created_at,evidence_hash FROM learning_plan_runs WHERE user_id=? ORDER BY created_at DESC,rowid DESC LIMIT 1", (user_id,)).fetchone()
-    priority = {r["id"]: r["gap"] + (15 if r["state"] in ("待验证", "仅初测") else 0) for r in rows if r["id"] in requirements}
-    ranked = []
-    seen_labs = set()
-    for t in tasks:
-        if t["mode"] != "training" or t["lab_id"] in seen_labs:
+    ranked, seen_labs = [], set()
+    for task in tasks:
+        if task["mode"] != "training" or task["lab_id"] in seen_labs:
             continue
-        tags = json.loads(t["competency_tags_json"] or "[]") or LAB_SKILLS.get(t["lab_id"], ["implementation", "testing"])
-        focus = sorted((s for s in tags if s in priority), key=lambda s: priority[s], reverse=True)
+        tags = json.loads(task["competency_tags_json"] or "[]") or LAB_SKILLS.get(task["lab_id"], ["implementation", "testing"])
+        focus = sorted((key for key in tags if key in priority), key=lambda key: priority[key], reverse=True)
         if not focus:
             continue
-        seen_labs.add(t["lab_id"])
-        ranked.append({"task_id": t["id"], "title": t["title"], "focus": [{"id": k, "title": SKILLS[k]} for k in focus[:2]],
-                       "priority": max(priority[k] for k in focus) + 0.1*sum(priority[k] for k in focus)/len(focus),
-                       "reason": "针对" + "、".join(SKILLS[k] for k in focus[:2]) + "补充实战证据；完成代码、验证及追问后再看变化。"})
-    ranked.sort(key=lambda t: (-t["priority"], t["task_id"]))
-    remaining = profile["weekly_hours"] * 60
-    plan = []
-    for t in ranked[:3]:
+        seen_labs.add(task["lab_id"])
+        relevant_sources = [observed[key]["source"] for key in focus if key in observed]
+        failed = any(not s["gate_passed"] or not s["sandbox_passed"] for s in relevant_sources)
+        reason = ("最近提交未通过检查，建议先补强" if failed else "结合最近实训记录，建议继续练习" if relevant_sources else "尚无对应实训记录，可直接开始练习")
+        reason += "：" + "、".join(SKILLS[key] for key in focus[:2]) + "。"
+        ranked.append({"task_id": task["id"], "title": task["title"], "focus": [{"id": key, "title": SKILLS[key]} for key in focus[:2]],
+                       "priority": max(priority[key] for key in focus)+0.1*sum(priority[key] for key in focus)/len(focus), "reason": reason,
+                       "source_session_ids": list(dict.fromkeys(s["session_id"] for s in relevant_sources))})
+    ranked.sort(key=lambda item: (-item["priority"], item["task_id"]))
+    remaining, plan = profile["weekly_hours"]*60, []
+    for task in ranked[:3]:
         if remaining <= 0:
             break
         minutes = min(60, remaining)
         remaining -= minutes
-        plan.append({**t, "suggested_minutes": minutes, "completed": any(p["task_id"] == t["task_id"] and p["sandbox_passed"] for p in portfolio)})
-    matches = []
-    for job in jobs:
-        reqs = json.loads(job["requirements_json"])
-        missing, gaps, attained, verified = [], [], 0, 0
-        for key, target in reqs.items():
-            obs = observed.get(key)
-            if not obs:
-                missing.append(SKILLS[key])
-                continue
-            attained += min(1, obs["score"]/max(1, target))
-            verified += bool(obs["verified"] and obs["score"] >= target)
-            if obs["score"] < target:
-                gaps.append({"skill": SKILLS[key], "score": obs["score"], "target": target})
-        fit = round(100*attained/max(1,len(reqs)))
-        coverage = round(100*(len(reqs)-len(missing))/max(1,len(reqs)))
-        matches.append({"id": job["id"], "title": job["title"], "description": job["description"], "role_id": job["role_id"],
-                        "source_kind": job["source_kind"], "requirements": [{"id": k, "title": SKILLS[k], "target": v} for k,v in reqs.items()],
-                        "fit_score": fit, "evidence_coverage": coverage, "missing_evidence": missing, "gaps": gaps,
-                        "verified_requirements": verified, "requirement_count": len(reqs),
-                        "status": "建议进入面试复核" if verified == len(reqs) else "待实训验证" if not coverage else "建议补强后复核"})
-    matches.sort(key=lambda j: (j["role_id"] == profile["target_role"], j["fit_score"]), reverse=True)
-    gaps = sorted((r for r in rows if r["target"] is not None), key=lambda r: -r["gap"])
-    roadmap = [
-        {"phase": "建立起点", "action": "完成六题基础测评并选择目标岗位", "done": bool(diagnostic)},
-        {"phase": "定向实训", "action": "按个人计划完成代码、边界验证和针对代码的追问", "done": any(p["sandbox_passed"] for p in portfolio)},
-        {"phase": "独立能力核验", "action": "参加企业考核，提交分析交付物，完成追问并由主管复核", "done": any(p["quality"] == "主管复核考核" for p in portfolio)},
-        {"phase": "岗位评估", "action": "查看岗位要求、补齐待验证能力，授权后将证据提供给企业复核", "done": bool(profile["share_with_enterprise"] and portfolio)},
-    ]
-    return {"profile": profile, "competencies": rows, "plan": plan, "roadmap": roadmap, "matches": matches,
-            "portfolio": portfolio, "saved_plan": dict(saved) if saved else None,
+        plan.append({**task, "suggested_minutes": minutes})
+    focus = sorted(SKILLS, key=lambda key: priority[key], reverse=True)
+    return {"profile": profile, "competencies": rows, "plan": plan, "portfolio": portfolio,
+            "saved_plan": dict(saved) if saved else None, "next_focus": [SKILLS[key] for key in focus[:2]],
             "evidence_hash": digest({"observed": observed, "profile": profile}),
-            "next_focus": [r["title"] for r in gaps[:2]],
-            "method_note": "符合度按岗位模板阈值与最近实训证据逐项计算；未验证项不贡献分数。初测不参与岗位符合度，分数不是录用概率。"}
+            "method_note": "优先参考真实提交、运行检查与代码追问。可选热身不计分，不作为开始实训的前置条件。"}
 
 
 def save_plan(user_id):

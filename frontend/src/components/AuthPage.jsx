@@ -68,7 +68,7 @@ export default function AuthPage({ status, onAuthenticated }) {
               职境工坊 DevSandbox
             </h1>
             <p className="text-xs text-neutral-500">
-              个性化学习、岗位实训与就业匹配
+              企业工单实训与交付能力验证
             </p>
           </div>
         </div>

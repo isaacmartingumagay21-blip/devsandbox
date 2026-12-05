@@ -26,8 +26,8 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(
     title="职境工坊 DevSandbox API",
-    description="连接个性化学习、岗位实训、能力验证与就业匹配的多智能体 OPC 平台",
-    version="3.1.0",
+    description="基于真实企业工单与多智能体协作的岗位实训和交付能力验证平台",
+    version="3.2.0",
     lifespan=lifespan,
 )
 
@@ -48,7 +48,7 @@ app.include_router(learning.router)
 
 @app.get("/health")
 def health() -> dict:
-    return {"status": "ok", "release": "education-career-v1", "commit": os.getenv("RENDER_GIT_COMMIT", "local")}
+    return {"status": "ok", "release": "training-focus-v1", "commit": os.getenv("RENDER_GIT_COMMIT", "local")}
 
 
 FRONTEND_DIST = BACKEND_DIR.parent / "frontend" / "dist"

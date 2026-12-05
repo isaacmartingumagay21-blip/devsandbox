@@ -23,52 +23,72 @@ def workspace():
         yield client, user, headers, other, {"Authorization": "Bearer " + login["token"]}
 
 
-def test_personal_diagnostic_plan_and_consent_do_not_invent_employment_evidence(workspace):
+def test_optional_warmup_and_training_preferences_do_not_gate_practice(workspace):
     client, user, headers, other, boss = workspace
     initial = client.get("/api/learning/dashboard", headers=headers).json()
     assert all(c["score"] is None and c["state"] == "待验证" for c in initial["competencies"])
-    assert all(m["fit_score"] == 0 and m["source_kind"] == "template" for m in initial["matches"])
+    assert initial["plan"] and not initial["profile"]["diagnostic"]
+    assert all(key not in initial for key in ("matches", "roadmap", "jobs", "candidates"))
+    assert "target_role" not in initial["profile"] and "share_with_enterprise" not in initial["profile"]
     assert client.get("/api/learning/dashboard").status_code == 401
     public = client.get("/api/learning/catalog", headers=headers).json()
+    assert "roles" not in public
     assert all("answer" not in q and "feedback" not in q for q in public["diagnostic"])
-    assert client.post("/api/learning/diagnostic", headers=headers, json={"answers": {"d1": "a"}}).status_code == 422
-    choices = {q["id"]: q["answer"] for q in DIAGNOSTIC}
-    assert client.post("/api/learning/diagnostic", headers=headers, json={"answers": choices}).status_code == 200
-    assert client.put("/api/learning/profile", headers=headers, json={"target_role": "security", "weekly_hours": 1}).status_code == 200
+    assert client.post("/api/learning/diagnostic", headers=headers, json={"answers": {}}).status_code == 422
+    assert client.post("/api/learning/diagnostic", headers=headers, json={"answers": {"d1": "unknown"}}).status_code == 422
+    # A single optional question can be saved, and does not generate a capability score.
+    choices = {"d1": DIAGNOSTIC[0]["answer"]}
+    saved_warmup = client.post("/api/learning/diagnostic", headers=headers, json={"answers": choices})
+    assert saved_warmup.status_code == 200 and len(saved_warmup.json()["items"]) == 1
+    assert "score" not in saved_warmup.json()["items"][0]
+    assert client.put("/api/learning/profile", headers=headers, json={"focus_skills": ["security"], "weekly_hours": 1}).status_code == 200
     report = client.get("/api/learning/dashboard", headers=headers).json()
-    assert all(m["fit_score"] == 0 for m in report["matches"])
+    assert all(c["score"] is None for c in report["competencies"])
     assert report["plan"][0]["task_id"] == "task_default_sqli"
-    assert sum(p["suggested_minutes"] for p in report["plan"]) <= 60
+    assert sum(item["suggested_minutes"] for item in report["plan"]) <= 60
     saved = client.post("/api/learning/plan", headers=headers).json()
     with db_session() as conn:
         row = conn.execute("SELECT * FROM learning_plan_runs WHERE id=?", (saved["id"],)).fetchone()
         assert row["user_id"] == user["id"]
-        assert json.loads(row["snapshot_json"])["profile"]["target_role"] == "security"
+        assert json.loads(row["snapshot_json"])["profile"]["focus_skills"] == ["security"]
     assert client.get("/api/learning/dashboard", headers=other).json()["profile"]["diagnostic"] == {}
-    assert all(c["user_id"] != user["id"] for c in client.get("/api/learning/enterprise", headers=boss).json()["candidates"])
-    client.put("/api/learning/profile", headers=headers, json={"target_role": "security", "weekly_hours": 1, "share_with_enterprise": True})
-    assert any(c["user_id"] == user["id"] for c in client.get("/api/learning/enterprise", headers=boss).json()["candidates"])
-    client.put("/api/learning/profile", headers=headers, json={"target_role": "security", "weekly_hours": 1, "share_with_enterprise": False})
-    assert all(c["user_id"] != user["id"] for c in client.get("/api/learning/enterprise", headers=boss).json()["candidates"])
+    assert client.put("/api/learning/profile", headers=headers, json={"focus_skills": ["unknown"], "weekly_hours": 1}).status_code == 422
 
 
-def test_enterprise_job_requirements_and_task_competency_scope(workspace):
+def test_retired_recruitment_endpoints_and_training_tags(workspace):
     client, user, headers, other, boss = workspace
-    payload = {"title": "安全开发岗位要求", "role_id": "security", "description": "需要完成 SQL 参数化与日志脱敏，并提交回归验证证据。", "requirements": {"security": 80, "testing": 75}}
-    assert client.post("/api/learning/jobs", headers=headers, json=payload).status_code == 403
-    assert client.get("/api/learning/enterprise", headers=headers).status_code == 403
-    for bad in ({"security": 101}, {"nonsense": 80}, {"security": True}, {}):
-        assert client.post("/api/learning/jobs", headers=boss, json={**payload, "requirements": bad}).status_code == 422
-    created = client.post("/api/learning/jobs", headers=boss, json=payload)
-    assert created.status_code == 200
-    match = next(m for m in client.get("/api/learning/dashboard", headers=headers).json()["matches"] if m["id"] == created.json()["id"])
-    assert match["source_kind"] == "enterprise" and match["evidence_coverage"] == 0
+    for identity in (headers, boss):
+        assert client.get("/api/learning/enterprise", headers=identity).status_code == 404
+        assert client.get("/api/learning/jobs", headers=identity).status_code == 404
+        assert client.post("/api/learning/jobs", headers=identity, json={"title": "retired"}).status_code in (404, 405)
+    paths = client.get("/openapi.json").json()["paths"]
+    assert "/api/learning/jobs" not in paths and "/api/learning/enterprise" not in paths
     task = client.post("/api/enterprise/tasks", headers=boss, json={"lab_id": "lab_sqli_redaction", "competency_tags": ["security", "testing"]})
     assert task.status_code == 200, task.text
     with db_session() as conn:
         tags = conn.execute("SELECT competency_tags_json FROM tasks WHERE id=?", (task.json()["id"],)).fetchone()[0]
         assert json.loads(tags) == ["security", "testing"]
+        assert not conn.execute("SELECT name FROM sqlite_master WHERE type='table' AND name='career_jobs'").fetchone()
     assert client.post("/api/enterprise/tasks", headers=boss, json={"lab_id": "lab_sqli_redaction", "competency_tags": ["fake"]}).status_code == 422
+
+
+def test_existing_profiles_migrate_without_exposing_or_erasing_retired_data():
+    import sqlite3
+    from app.database import _create_schema_and_seed
+    conn = sqlite3.connect(":memory:")
+    conn.row_factory = sqlite3.Row
+    conn.executescript("""
+        CREATE TABLE learning_profiles (user_id TEXT PRIMARY KEY,target_role TEXT DEFAULT 'backend',weekly_hours INTEGER DEFAULT 3,
+          share_with_enterprise INTEGER DEFAULT 0,diagnostic_json TEXT DEFAULT '{}',updated_at TEXT NOT NULL);
+        INSERT INTO learning_profiles VALUES ('legacy','security',2,1,'{}','2026-12-01');
+        CREATE TABLE career_jobs (id TEXT PRIMARY KEY,title TEXT);
+        INSERT INTO career_jobs VALUES ('old','historical record');
+    """)
+    _create_schema_and_seed(conn)
+    assert json.loads(conn.execute("SELECT focus_skills_json FROM learning_profiles WHERE user_id='legacy'").fetchone()[0]) == []
+    assert conn.execute("SELECT weekly_hours FROM learning_profiles WHERE user_id='legacy'").fetchone()[0] == 2
+    assert conn.execute("SELECT COUNT(*) FROM career_jobs").fetchone()[0] == 1
+    conn.close()
 
 
 def test_four_workstations_actual_evidence_and_fresh_version_required(workspace):
@@ -102,7 +122,7 @@ def test_four_workstations_actual_evidence_and_fresh_version_required(workspace)
     assert client.get(url + "/evidence-package", headers=other).status_code == 403
     report = client.get("/api/learning/dashboard", headers=headers).json()
     assert report["portfolio"] and report["portfolio"][0]["quality"] == "实训参考证据"
-    assert not any(m["status"] == "建议进入面试复核" for m in report["matches"])
+    assert "matches" not in report
     fresh = client.post(url + "/submit", headers=headers, json={"code": GOLDEN_LABS["lab_concurrency_hotfix"]["reference_code"] + "\n# changed version\n"})
     assert fresh.status_code == 200 and not fresh.json()["qa_evaluation"]
     assert fresh.json()["supervisor_decision"] == "pending"

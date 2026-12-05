@@ -1,4 +1,4 @@
-"""Transparent prototype competency models. Templates are not live vacancies."""
+"""Training competency vocabulary and optional practice warm-up questions."""
 
 SKILLS = {
     "requirements": "需求澄清与方案设计",
@@ -7,15 +7,6 @@ SKILLS = {
     "security": "安全编码与数据合规",
     "concurrency": "并发与接口可靠性",
     "explanation": "代码理解与技术表达",
-}
-
-ROLES = {
-    "backend": {"title": "Python 后端开发", "requirements": {"requirements": 70, "implementation": 75, "testing": 70, "concurrency": 70, "explanation": 70},
-                "description": "从业务需求实现接口，并能验证边界、并发和失败处理。"},
-    "security": {"title": "应用安全与合规开发", "requirements": {"requirements": 65, "implementation": 70, "security": 80, "testing": 75, "explanation": 70},
-                 "description": "识别注入与敏感信息风险，实现并验证安全改造。"},
-    "quality": {"title": "测试开发与质量保障", "requirements": {"requirements": 70, "implementation": 65, "testing": 80, "security": 65, "explanation": 75},
-                "description": "把验收标准落实为可复现检查，解释缺陷并验证修复。"},
 }
 
 LAB_SKILLS = {
@@ -44,11 +35,3 @@ DIAGNOSTIC = [
      "options": [{"id": "a", "text": "只提交一张运行成功截图"}, {"id": "b", "text": "说明修改行的取舍、边界、失败路径，并接受针对代码的追问"}, {"id": "c", "text": "只提供 AI 的回答记录"}], "answer": "b",
      "feedback": "交付物可运行与本人理解是不同证据，需要分别核验。"},
 ]
-
-
-def seed_jobs(conn, now):
-    import json
-    for role_id, role in ROLES.items():
-        conn.execute("INSERT OR IGNORE INTO career_jobs (id,title,role_id,description,requirements_json,source_kind,created_by,created_at) "
-                     "VALUES (?,?,?,?,?,'template','system',?)",
-                     (f"template_{role_id}", role["title"] + " · 能力模板", role_id, role["description"], json.dumps(role["requirements"]), now))

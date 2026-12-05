@@ -1,7 +1,7 @@
 """Pydantic schemas for FastAPI endpoints."""
 
 from typing import Dict, List, Optional
-from pydantic import BaseModel, Field, StrictInt
+from pydantic import BaseModel, Field
 
 
 class RegisterRequest(BaseModel):
@@ -50,20 +50,12 @@ class CreateTaskRequest(BaseModel):
 
 
 class LearningProfileRequest(BaseModel):
-    target_role: str = "backend"
+    focus_skills: List[str] = Field(default_factory=list, max_length=6)
     weekly_hours: int = Field(default=3, ge=1, le=40)
-    share_with_enterprise: bool = False
 
 
 class DiagnosticRequest(BaseModel):
     answers: Dict[str, str]
-
-
-class CareerJobRequest(BaseModel):
-    title: str = Field(..., min_length=2, max_length=100)
-    role_id: str
-    description: str = Field(..., min_length=10, max_length=3000)
-    requirements: Dict[str, StrictInt]
 
 
 class SupervisorDecisionRequest(BaseModel):
