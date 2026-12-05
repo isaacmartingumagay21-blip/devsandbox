@@ -28,6 +28,7 @@ import { api } from "../api";
 import CertificateModal from "./CertificateModal";
 import TelemetryDrawer from "./TelemetryDrawer";
 import { renderInlineCode } from "../utils/inlineCode";
+import WorkstationFlow from "./WorkstationFlow";
 
 const SESSION_STORAGE_KEY = "devsandbox_active_session_id";
 
@@ -122,6 +123,7 @@ export default function InternWorkbench({
   snapshotMode,
   activeSnapshot,
   onShowToast,
+  onOpenGrowth,
 }) {
   const [internName, setInternName] = useState(currentUser?.display_name || "李同学");
   const [viewMode, setViewMode] = useState("hub"); // "hub" | "stage"
@@ -597,6 +599,10 @@ export default function InternWorkbench({
   if (viewMode === "hub" || !session) {
     return (
       <div className="mx-auto max-w-[1440px] space-y-5">
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-blue-200 bg-blue-50 px-5 py-4">
+          <div><h2 className="text-sm font-semibold text-blue-950">从目标岗位开始，安排自己的训练</h2><p className="mt-1 text-xs text-blue-800">能力测评 → 个性化实训 → 独立核验 → 岗位匹配，每一步都有交付证据。</p></div>
+          <button className="rounded-lg bg-neutral-900 px-4 py-2 text-xs font-medium text-white" onClick={onOpenGrowth}>查看我的成长路径</button>
+        </div>
         {/* Welcome / Identity Header */}
         <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-neutral-200 bg-white px-5 py-4">
           <div className="flex items-center gap-3">
@@ -848,6 +854,8 @@ export default function InternWorkbench({
           )}
         </div>
       </div>
+
+      <WorkstationFlow state={session.workstations} sessionId={session.session_id} onShowToast={onShowToast} />
 
       {/* Enterprise Supervisor Verdict Banner */}
       {(session.supervisor_decision === "approved" ||

@@ -16,6 +16,7 @@ import {
 import { api } from "../api";
 import CertificateModal from "./CertificateModal";
 import { renderInlineCode } from "../utils/inlineCode";
+import WorkstationFlow from "./WorkstationFlow";
 
 function cleanBadgeText(str) {
   return String(str || "")
@@ -114,6 +115,7 @@ export default function EnterprisePortal({
   const [redlines, setRedlines] = useState(["CWE-362", "CWE-89", "CWE-798"]);
   const [budgetCny, setBudgetCny] = useState(1.0);
   const [passScore, setPassScore] = useState(75);
+  const [competencyTags, setCompetencyTags] = useState([]);
   const [creating, setCreating] = useState(false);
   const [lastCreatedTask, setLastCreatedTask] = useState(null);
 
@@ -125,6 +127,7 @@ export default function EnterprisePortal({
   );
   const [normRedline, setNormRedline] = useState(true);
   const [normAccessRole, setNormAccessRole] = useState("all");
+  const [normSupersedes, setNormSupersedes] = useState("");
   const [sanitizePreview, setSanitizePreview] = useState(null);
   const [memoryOverview, setMemoryOverview] = useState({
     pipeline_funnel: {},
@@ -135,6 +138,22 @@ export default function EnterprisePortal({
     procedural_sops: [],
   });
   const [consolidatingSop, setConsolidatingSop] = useState(false);
+  const [knowledgeQuery, setKnowledgeQuery] = useState("");
+  const [knowledgeResult, setKnowledgeResult] = useState(null);
+  const [searchingKnowledge, setSearchingKnowledge] = useState(false);
+  const searchKnowledge = async (e) => {
+    e.preventDefault();
+    if (!knowledgeQuery.trim()) return;
+    setSearchingKnowledge(true);
+    setKnowledgeResult(null);
+    try {
+      setKnowledgeResult(await api.queryMemory({ query: knowledgeQuery.trim() }));
+    } catch (err) {
+      onShowToast?.(err.message, "error");
+    } finally {
+      setSearchingKnowledge(false);
+    }
+  };
 
   // Review workbench state
   const [reports, setReports] = useState([]);
@@ -256,6 +275,7 @@ export default function EnterprisePortal({
         redlines,
         budget_cny: Number(budgetCny),
         pass_score: Number(passScore),
+        competency_tags: competencyTags.length ? competencyTags : undefined,
       };
       const created = await api.createTask(payload);
       setLastCreatedTask(created);
@@ -276,6 +296,7 @@ export default function EnterprisePortal({
         severity: normRedline ? "redline" : "warning",
         is_redline: normRedline,
         access_role: normAccessRole,
+        supersedes_codes: normSupersedes.split(/[,，\s]+/).filter(Boolean),
         content: normContent,
       });
       setSanitizePreview(res);
@@ -293,6 +314,7 @@ export default function EnterprisePortal({
         severity: normRedline ? "redline" : "warning",
         is_redline: normRedline,
         access_role: normAccessRole,
+        supersedes_codes: normSupersedes.split(/[,，\s]+/).filter(Boolean),
         content: normContent,
       });
       const supMsg = res.supersedes_code ? `，已归档旧版 ${res.supersedes_code}` : "";
@@ -492,7 +514,7 @@ export default function EnterprisePortal({
             }`}
           >
             <BookOpen className="h-3.5 w-3.5" strokeWidth={1.6} />
-            团队知识库（{memoryOverview.decision_evolutions?.length || 4}）
+            团队知识库（{memoryOverview.decision_evolutions?.length || 0}）
           </button>
         </div>
 
@@ -930,10 +952,16 @@ export default function EnterprisePortal({
                               onChange={(e) => setNormAccessRole(e.target.value)}
                               className="rounded-lg border border-neutral-300 bg-white px-2.5 py-1 text-xs text-neutral-900"
                             >
-                              <option value="all">全员可见（all）</option>
-                              <option value="enterprise_only">仅主管可见（enterprise_only）</option>
+                              <option value="all">通用规范 · 全员可读</option>
+                              <option value="enterprise_only">受限工程资料 · 主管可读</option>
                             </select>
                           </div>
+                          <label className="block text-xs text-neutral-700">
+                            明确替代的现行编号（可选，逗号分隔；同主题可并存）
+                            <input value={normSupersedes} onChange={(e) => setNormSupersedes(e.target.value)}
+                              placeholder="例如 LEGACY-PHONE-DBG；留空则不替代其他编号"
+                              className="mt-1 w-full rounded-lg border border-neutral-300 px-2.5 py-1.5" />
+                          </label>
                           <div className="flex gap-2">
                             <button
                               type="button"
@@ -953,9 +981,10 @@ export default function EnterprisePortal({
                           {sanitizePreview && (
                             <div className="space-y-1 rounded-lg border border-neutral-200 bg-white p-2.5">
                               <div className="font-semibold text-neutral-900">
-                                冲突检测：{sanitizePreview.action === "add" ? "新增 v1.0" : `修订归并 -> ${sanitizePreview.next_version}`}（已脱敏 {sanitizePreview.replacements_count} 处）
+                                更新预检：{sanitizePreview.action === "add" ? "新增，可与相关条目并存" : `明确修订 / 替代 -> ${sanitizePreview.next_version}`}（已脱敏 {sanitizePreview.replacements_count} 处）
                               </div>
                               <p className="text-neutral-700">{renderInlineCode(sanitizePreview.reason)}</p>
+                              {(sanitizePreview.related_norms || []).length > 0 && <p className="text-neutral-600">相关但不自动废止：{sanitizePreview.related_norms.map((n) => n.code).join("、")}</p>}
                               <p className="font-mono text-neutral-800">{sanitizePreview.sanitized_text}</p>
                             </div>
                           )}
@@ -966,6 +995,10 @@ export default function EnterprisePortal({
                   </div>
                 </div>
 
+                <fieldset className="mt-4 rounded-lg border border-neutral-200 p-3">
+                  <legend className="px-1 text-xs font-medium text-neutral-700">训练能力标签（可选，未选则按场景关联）</legend>
+                  <div className="flex flex-wrap gap-3 text-xs text-neutral-600">{[["requirements", "需求与设计"], ["implementation", "代码交付"], ["testing", "测试验证"], ["security", "安全合规"], ["concurrency", "并发可靠性"], ["explanation", "理解与表达"]].map(([id, name]) => <label key={id} className="inline-flex items-center gap-1"><input type="checkbox" checked={competencyTags.includes(id)} onChange={(e) => setCompetencyTags((old) => e.target.checked ? [...old, id] : old.filter((v) => v !== id))} />{name}</label>)}</div>
+                </fieldset>
                 <div className="mt-5 flex items-center justify-end gap-3 border-t border-neutral-200 pt-4">
                   <button
                     type="button"
@@ -1113,6 +1146,8 @@ export default function EnterprisePortal({
                     能力凭证与雷达图
                   </button>
                 </div>
+
+                <WorkstationFlow state={reportDetail.workstations} sessionId={reportDetail.session_id} onShowToast={onShowToast} />
 
                 {/* 4-Tab Evidence Switch Bar */}
                 <div className="flex flex-wrap gap-1.5 border-b border-neutral-200 pb-3">
@@ -1423,7 +1458,7 @@ export default function EnterprisePortal({
                         disabled={consolidatingSop}
                         className="inline-flex items-center gap-1 rounded-lg border border-neutral-300 bg-white px-3.5 py-2 text-xs font-semibold text-neutral-800 transition-colors hover:bg-neutral-100 disabled:opacity-60"
                       >
-                        {consolidatingSop ? "沉淀中..." : "沉淀为团队 SOP"}
+                        {consolidatingSop ? "沉淀中..." : "发布修复经验与 SOP"}
                       </button>
                     )}
                   </div>
@@ -1445,7 +1480,7 @@ export default function EnterprisePortal({
                   工程记忆转化流水线（本地 AST + Diff + 沙箱实测 · 0 额外 API 开销）
                 </h3>
                 <p className="mt-1 text-xs leading-relaxed text-neutral-600">
-                  并非三张独立表：每次沙箱实训与主管终审自动写入情景事件，提炼为“为什么舍弃旧代码”决策演进并固化为排障 SOP，后端按身份严格执行权限过滤。
+                  提交与终审保存为原始事件；最新提交验证通过且主管批准后，可发布经过脱敏的修复案例、关系链与操作 SOP。新提交或撤销批准会停止复用旧经验。
                 </p>
               </div>
               <span className="rounded-md border border-neutral-200 bg-neutral-50 px-3 py-1 text-xs text-neutral-700 tabular-nums">
@@ -1496,6 +1531,25 @@ export default function EnterprisePortal({
             </div>
           </div>
 
+          <section className="rounded-xl border border-neutral-200 bg-white p-5 space-y-3">
+            <h3 className="text-[15px] font-semibold text-neutral-900">检索团队知识与修复经验</h3>
+            <form onSubmit={searchKnowledge} className="flex gap-2">
+              <input value={knowledgeQuery} onChange={(e) => setKnowledgeQuery(e.target.value)}
+                placeholder="例如：claim_coupon 关联哪些规范？配送费用计算怎么修复？"
+                className="min-w-0 flex-1 rounded-lg border border-neutral-300 px-3 py-2 text-sm" />
+              <button disabled={searchingKnowledge} className="rounded-lg bg-neutral-900 px-4 py-2 text-xs text-white disabled:opacity-60">
+                {searchingKnowledge ? "检索中…" : "检索"}
+              </button>
+            </form>
+            {knowledgeResult && <div className="space-y-3">
+              <div className="whitespace-pre-wrap break-words rounded-lg bg-neutral-50 p-3 text-xs leading-relaxed">{knowledgeResult.answer_summary}</div>
+              {(knowledgeResult.evidence || []).map((evidence, i) => <details key={`${evidence.source_id}-${i}`} className="rounded-lg border border-neutral-200 p-3 text-xs">
+                <summary className="cursor-pointer font-medium">来源原文：{evidence.title} {evidence.version && `· ${evidence.version}`}</summary>
+                <pre className="mt-2 max-h-72 overflow-auto whitespace-pre-wrap break-words font-mono leading-relaxed">{evidence.quote}</pre>
+              </details>)}
+            </div>}
+          </section>
+
           {/* Row 2: Unified Decision Evolution Timeline */}
           <div className="space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
@@ -1516,6 +1570,7 @@ export default function EnterprisePortal({
                       <span className="rounded bg-neutral-900 px-2.5 py-0.5 font-mono text-xs font-medium text-white">
                         {d.norm_citation}
                       </span>
+                      <span className="text-xs text-neutral-600">{d.origin === "approved_session" ? "真实会话 · 已审核发布" : "预置示例经验"}</span>
                       {d.superseded_norm && (
                         <span className="rounded border border-neutral-200 bg-neutral-50 px-2.5 py-0.5 text-xs text-neutral-700">
                           替代 <span className="font-mono font-medium">{d.superseded_norm}</span>
@@ -1547,7 +1602,7 @@ export default function EnterprisePortal({
                   <div className="grid grid-cols-1 gap-3.5 md:grid-cols-2">
                     <div className="space-y-1.5">
                       <div className="text-xs font-medium text-red-700">
-                        已舍弃旧写法（触发即在工作区预警）
+                        旧实现 / 修复前代码
                       </div>
                       <pre className="overflow-x-auto rounded-lg border border-red-200 bg-red-50/40 p-3 font-mono text-xs leading-relaxed text-neutral-800">
                         {d.deprecated_code}
@@ -1555,7 +1610,7 @@ export default function EnterprisePortal({
                     </div>
                     <div className="space-y-1.5">
                       <div className="text-xs font-medium text-emerald-700">
-                        现行替代代码（经沙箱压测验证）
+                        已验证实现（复用时需重新验证）
                       </div>
                       <pre className="overflow-x-auto rounded-lg border border-emerald-200 bg-emerald-50/40 p-3 font-mono text-xs leading-relaxed text-neutral-900">
                         {d.replacement_code}
@@ -1648,9 +1703,9 @@ export default function EnterprisePortal({
               <div className="mb-3 flex items-center justify-between">
                 <h3 className="flex items-center gap-1.5 text-[15px] font-semibold text-neutral-900">
                   <ShieldCheck className="h-4 w-4 text-emerald-600" strokeWidth={1.6} />
-                  企业规范版本演进台账（{(memoryOverview.episodic_norms?.length || norms.length)} 条）
+                  规范与工程资料版本台账（{(memoryOverview.episodic_norms?.length || norms.length)} 条）
                 </h3>
-                <span className="text-xs text-neutral-600">含已废止与仅主管可见</span>
+                <span className="text-xs text-neutral-600">通用规范全员可读 · 工程资料按范围读取</span>
               </div>
               <div className="max-h-[460px] space-y-2.5 overflow-y-auto pr-1">
                 {(memoryOverview.episodic_norms?.length ? memoryOverview.episodic_norms : norms).map((n) => (

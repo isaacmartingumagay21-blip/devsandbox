@@ -15,7 +15,7 @@ if str(BACKEND_DIR) not in sys.path:
     sys.path.insert(0, str(BACKEND_DIR))
 
 from app.database import init_db
-from app.routers import auth, demo, enterprise, intern
+from app.routers import auth, demo, enterprise, intern, learning
 
 
 @asynccontextmanager
@@ -26,8 +26,8 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(
     title="职境工坊 DevSandbox API",
-    description="基于多智能体真实工单仿真的企业实习生训练与交付准入验收 OPC 平台",
-    version="3.0.0",
+    description="连接个性化学习、岗位实训、能力验证与就业匹配的多智能体 OPC 平台",
+    version="3.1.0",
     lifespan=lifespan,
 )
 
@@ -43,11 +43,12 @@ app.include_router(auth.router)
 app.include_router(enterprise.router)
 app.include_router(intern.router)
 app.include_router(demo.router)
+app.include_router(learning.router)
 
 
 @app.get("/health")
 def health() -> dict:
-    return {"status": "ok"}
+    return {"status": "ok", "release": "education-career-v1", "commit": os.getenv("RENDER_GIT_COMMIT", "local")}
 
 
 FRONTEND_DIST = BACKEND_DIR.parent / "frontend" / "dist"

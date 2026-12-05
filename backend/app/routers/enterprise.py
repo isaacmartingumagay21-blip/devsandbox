@@ -14,6 +14,9 @@ from app.data.labs import PROJECT_STATE_PIPELINES, get_all_labs_dict, get_lab_by
 from app.database import db_session, new_id, utc_now_iso
 from app.engine.agents import compute_unified_diff
 from app.engine.auth import get_current_user, require_enterprise
+from app.data.career import SKILLS
+from app.engine.training_workstations import build_workstations
+from app.engine.memory_learning import invalidate_session_knowledge
 from app.engine.memory_engine import (
     analyze_norm_conflict,
     consolidate_session_to_sop,
@@ -42,7 +45,8 @@ def get_baselines(_user: Dict = Depends(get_current_user)) -> Dict:
         norms = [
             dict(r)
             for r in conn.execute(
-                "SELECT * FROM enterprise_norms ORDER BY status ASC, is_custom ASC, effective_date DESC, code ASC"
+                "SELECT * FROM enterprise_norms WHERE (? = 'enterprise' OR access_role = 'all') "
+                "ORDER BY status ASC, is_custom ASC, effective_date DESC, code ASC", (_user["role"],)
             ).fetchall()
         ]
     for n in norms:
@@ -65,7 +69,10 @@ def check_norm_conflict(req: NormPreviewRequest, _user: Dict = Depends(require_e
     sanitized = sanitize_text(req.content)
     with db_session() as conn:
         existing = [dict(r) for r in conn.execute("SELECT * FROM enterprise_norms").fetchall()]
-    conflict = analyze_norm_conflict(req.code, req.title, sanitized["sanitized_text"], existing)
+    try:
+        conflict = analyze_norm_conflict(req.code, req.title, sanitized["sanitized_text"], existing, req.supersedes_codes, req.access_role)
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc))
     target = conflict["target_norm"]
     return {
         **sanitized,
@@ -74,21 +81,26 @@ def check_norm_conflict(req: NormPreviewRequest, _user: Dict = Depends(require_e
         "reason": conflict["reason"],
         "target_norm_code": f"{target['code']}@{target.get('version', 'v1.0')}" if target else None,
         "target_norm_title": target["title"] if target else None,
+        "related_norms": conflict["related_norms"],
     }
 
 
 @router.post("/norms")
 def create_custom_norm(req: NormPreviewRequest, _user: Dict = Depends(require_enterprise)) -> Dict:
-    return upsert_norm_with_consolidation(
-        code=req.code,
-        title=req.title,
-        category=req.category,
-        severity=req.severity,
-        is_redline=req.is_redline,
-        content=req.content,
-        access_role=req.access_role,
-        effective_date=req.effective_date,
-    )
+    try:
+        return upsert_norm_with_consolidation(
+            code=req.code,
+            title=req.title,
+            category=req.category,
+            severity=req.severity,
+            is_redline=req.is_redline,
+            content=req.content,
+            access_role=req.access_role,
+            effective_date=req.effective_date,
+            supersedes_codes=req.supersedes_codes,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc))
 
 
 @router.get("/memory/overview")
@@ -97,8 +109,9 @@ def memory_overview(_user: Dict = Depends(require_enterprise)) -> Dict:
 
 
 @router.post("/memory/query")
-def memory_query(req: MemoryQueryRequest, _user: Dict = Depends(require_enterprise)) -> Dict:
-    return query_layered_memory(query=req.query, role=req.role, query_type=req.query_type)
+def memory_query(req: MemoryQueryRequest, _user: Dict = Depends(get_current_user)) -> Dict:
+    # Read access follows the authenticated identity, never a role supplied by the browser.
+    return query_layered_memory(query=req.query, role=_user["role"], query_type=req.query_type)
 
 
 @router.post("/labs")
@@ -194,6 +207,8 @@ def list_tasks(_user: Dict = Depends(get_current_user)) -> Dict:
 
 @router.post("/tasks")
 def create_task(req: CreateTaskRequest, _user: Dict = Depends(require_enterprise)) -> Dict:
+    if req.competency_tags is not None and any(tag not in SKILLS for tag in req.competency_tags):
+        raise HTTPException(status_code=422, detail="能力标签无效")
     lab = get_lab_by_id(req.lab_id)
     if not lab:
         raise HTTPException(status_code=404, detail=f"未找到实验靶场: {req.lab_id}")
@@ -240,6 +255,8 @@ def create_task(req: CreateTaskRequest, _user: Dict = Depends(require_enterprise
             ),
         )
 
+        conn.execute("UPDATE tasks SET competency_tags_json=? WHERE id=?", (json.dumps(req.competency_tags or []), task_id))
+
     return {
         "id": task_id,
         "title": title,
@@ -249,6 +266,7 @@ def create_task(req: CreateTaskRequest, _user: Dict = Depends(require_enterprise
         "invite_code": invite_code,
         "weights": weights_dict,
         "redlines": redlines,
+        "competency_tags": req.competency_tags or [],
     }
 
 
@@ -343,6 +361,7 @@ def get_report_detail(session_id: str, _user: Dict = Depends(require_enterprise)
     return {
         "session_id": session_id,
         "intern_name": row["intern_name"],
+        "workstations": build_workstations(session_id),
         "task_title": row["task_title"],
         "lab_id": row["lab_id"],
         "project_state": row["project_state"],
@@ -392,13 +411,16 @@ def submit_supervisor_decision(
         row = conn.execute("SELECT id FROM sessions WHERE id = ?", (session_id,)).fetchone()
         if not row:
             raise HTTPException(status_code=404, detail="未找到对应实训会话")
+        latest = conn.execute("SELECT id FROM submissions WHERE session_id=? ORDER BY round_no DESC LIMIT 1", (session_id,)).fetchone()
+        if req.decision == "rejected":
+            invalidate_session_knowledge(conn, session_id)
         conn.execute(
             """
             UPDATE sessions
-            SET supervisor_decision = ?, supervisor_note = ?, updated_at = ?
+            SET supervisor_decision = ?, supervisor_note = ?, updated_at = ?, supervisor_submission_id = ?
             WHERE id = ?
             """,
-            (req.decision, req.note.strip(), utc_now_iso(), session_id),
+            (req.decision, req.note.strip(), utc_now_iso(), latest["id"] if latest else "", session_id),
         )
     record_supervisor_review_episode(
         session_id=session_id,
@@ -413,6 +435,8 @@ def submit_supervisor_decision(
 def api_consolidate_sop(session_id: str, _user: Dict = Depends(require_enterprise)) -> Dict:
     try:
         return consolidate_session_to_sop(session_id)
+    except PermissionError as exc:
+        raise HTTPException(status_code=409, detail=str(exc))
     except ValueError as exc:
         raise HTTPException(status_code=404, detail=str(exc))
 

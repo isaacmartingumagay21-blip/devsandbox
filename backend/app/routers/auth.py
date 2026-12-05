@@ -1,5 +1,7 @@
 """Authentication endpoints: register, login, current user identity, and logout."""
 
+import hmac
+import os
 from typing import Dict, Optional
 
 from fastapi import APIRouter, Depends, Header, HTTPException
@@ -24,6 +26,10 @@ def register(req: RegisterRequest) -> Dict:
     display_name = req.display_name.strip()
     org_name = req.org_name.strip()
     role = req.role.strip()
+    if role == "enterprise":
+        invite = os.getenv("ENTERPRISE_INVITE_CODE", "").strip()
+        if not invite or not hmac.compare_digest(req.enterprise_invite_code.encode("utf-8"), invite.encode("utf-8")):
+            raise HTTPException(status_code=403, detail="注册主管账号需要有效的企业邀请码；参赛体验可使用演示主管账号。")
 
     with db_session() as conn:
         existing = conn.execute(

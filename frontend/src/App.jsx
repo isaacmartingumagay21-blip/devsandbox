@@ -13,6 +13,7 @@ import AuthPage from "./components/AuthPage";
 import InternWorkbench from "./components/InternWorkbench";
 import EnterprisePortal from "./components/EnterprisePortal";
 import RoiTelemetryView from "./components/RoiTelemetryView";
+import LearningCareerPanel from "./components/LearningCareerPanel";
 
 export default function App() {
   const [user, setUser] = useState(null);
@@ -146,7 +147,7 @@ export default function App() {
                 职境工坊 DevSandbox
               </h1>
               <p className="hidden text-xs text-neutral-600 sm:block">
-                企业研发实训与交付验收系统
+                个性化实训、交付验收与岗位匹配
               </p>
             </div>
           </div>
@@ -192,6 +193,10 @@ export default function App() {
                 </button>
               </>
             )}
+            <button onClick={() => setActiveTab("career")}
+              className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-medium transition-colors ${activeTab === "career" ? "bg-white text-neutral-900 shadow-sm" : "text-neutral-600 hover:text-neutral-900"}`}>
+              <GraduationCap className="h-3.5 w-3.5" />{isEnterprise ? "岗位与人才" : "成长与岗位"}
+            </button>
           </nav>
 
           {/* Identity + Snapshot Fallback (intern) + Logout */}
@@ -260,6 +265,7 @@ export default function App() {
       {/* Role-Aware Main Content */}
       <main className="mx-auto max-w-[1520px] px-4 py-7 sm:px-6 lg:px-10">
         {isIntern && (
+          <div className={activeTab === "intern" ? "block" : "hidden"}>
           <InternWorkbench
             tasks={tasks}
             currentUser={user}
@@ -269,8 +275,14 @@ export default function App() {
             snapshotMode={snapshotMode}
             activeSnapshot={snapshots[snapshotIdx]}
             onShowToast={showToast}
+            onOpenGrowth={() => setActiveTab("career")}
           />
+          </div>
         )}
+        <div className={activeTab === "career" ? "block" : "hidden"}>
+          <LearningCareerPanel user={user} isActive={activeTab === "career"} onShowToast={showToast}
+            onStartTask={(taskId) => { setActiveTab("intern"); setSelectedTaskId(taskId); setLaunchRequest((p) => ({ taskId, seq: p.seq + 1 })); }} />
+        </div>
         {isEnterprise && (
           <>
             <div className={activeTab === "enterprise" ? "block" : "hidden"}>

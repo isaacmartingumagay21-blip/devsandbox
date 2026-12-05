@@ -17,6 +17,7 @@ export default function AuthPage({ status, onAuthenticated }) {
   const [displayName, setDisplayName] = useState("");
   const [role, setRole] = useState("intern"); // intern | enterprise
   const [orgName, setOrgName] = useState("");
+  const [enterpriseInvite, setEnterpriseInvite] = useState("");
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
 
@@ -35,6 +36,7 @@ export default function AuthPage({ status, onAuthenticated }) {
           display_name: displayName || username,
           role,
           org_name: orgName,
+          enterprise_invite_code: enterpriseInvite,
         });
       }
       setStoredToken(res.token);
@@ -66,7 +68,7 @@ export default function AuthPage({ status, onAuthenticated }) {
               职境工坊 DevSandbox
             </h1>
             <p className="text-xs text-neutral-500">
-              企业研发实训与交付验收系统
+              个性化学习、岗位实训与就业匹配
             </p>
           </div>
         </div>
@@ -162,6 +164,14 @@ export default function AuthPage({ status, onAuthenticated }) {
             </div>
           )}
 
+          {mode === "register" && role === "enterprise" && (
+            <label className="block text-xs font-medium text-neutral-700">
+              企业邀请码
+              <input type="password" required value={enterpriseInvite} onChange={(e) => setEnterpriseInvite(e.target.value)}
+                autoComplete="off" placeholder="由企业负责人提供；体验可使用演示账号"
+                className="mt-1.5 w-full rounded-lg border border-neutral-300 px-3 py-2 text-sm" />
+            </label>
+          )}
           <div>
             <label className="mb-1.5 block text-xs font-medium text-neutral-700">
               登录账号

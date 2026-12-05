@@ -118,6 +118,29 @@ CREATE TABLE IF NOT EXISTS intern_memory_states (
     PRIMARY KEY (user_id, topic)
 );
 
+CREATE TABLE IF NOT EXISTS memory_case_studies (
+    id TEXT PRIMARY KEY,
+    session_id TEXT NOT NULL,
+    submission_id TEXT NOT NULL UNIQUE,
+    topic TEXT NOT NULL,
+    title TEXT NOT NULL,
+    code_symbol TEXT NOT NULL,
+    why_abandoned TEXT NOT NULL,
+    deprecated_code TEXT NOT NULL,
+    replacement_code TEXT NOT NULL,
+    preconditions_json TEXT NOT NULL,
+    validation_json TEXT NOT NULL,
+    exceptions_json TEXT NOT NULL,
+    norm_refs_json TEXT NOT NULL,
+    sop_id TEXT NOT NULL,
+    access_role TEXT NOT NULL DEFAULT 'all',
+    status TEXT NOT NULL DEFAULT 'published',
+    version INTEGER NOT NULL DEFAULT 1,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_episodes_session ON memory_episodes(session_id, created_at);
+
 CREATE TABLE IF NOT EXISTS tasks (
     id TEXT PRIMARY KEY,
     title TEXT NOT NULL,
@@ -206,6 +229,49 @@ CREATE TABLE IF NOT EXISTS custom_labs (
     project_files_json TEXT NOT NULL DEFAULT '[]',
     created_at TEXT NOT NULL
 );
+CREATE INDEX IF NOT EXISTS idx_submissions_session ON submissions(session_id, round_no);
+
+CREATE TABLE IF NOT EXISTS learning_profiles (
+    user_id TEXT PRIMARY KEY,
+    target_role TEXT NOT NULL DEFAULT 'backend',
+    weekly_hours INTEGER NOT NULL DEFAULT 3,
+    share_with_enterprise INTEGER NOT NULL DEFAULT 0,
+    diagnostic_json TEXT NOT NULL DEFAULT '{}',
+    updated_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS career_jobs (
+    id TEXT PRIMARY KEY,
+    title TEXT NOT NULL,
+    role_id TEXT NOT NULL,
+    description TEXT NOT NULL,
+    requirements_json TEXT NOT NULL,
+    source_kind TEXT NOT NULL,
+    created_by TEXT NOT NULL,
+    created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS learning_plan_runs (
+    id TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL,
+    snapshot_json TEXT NOT NULL,
+    evidence_hash TEXT NOT NULL,
+    created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS training_contracts (
+    session_id TEXT PRIMARY KEY,
+    snapshot_json TEXT NOT NULL,
+    content_hash TEXT NOT NULL,
+    created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS training_events (
+    id TEXT PRIMARY KEY,
+    session_id TEXT NOT NULL,
+    role_id TEXT NOT NULL,
+    event_type TEXT NOT NULL,
+    source_ref TEXT NOT NULL,
+    payload_json TEXT NOT NULL,
+    created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_training_events_session ON training_events(session_id,created_at);
 """
 
 DEFAULT_TASK_CONFIGS = [
@@ -228,6 +294,17 @@ def _create_schema_and_seed(conn: sqlite3.Connection) -> None:
         conn.execute("ALTER TABLE sessions ADD COLUMN user_id TEXT NOT NULL DEFAULT ''")
     if "stage_deliverables_json" not in sess_cols:
         conn.execute("ALTER TABLE sessions ADD COLUMN stage_deliverables_json TEXT NOT NULL DEFAULT '{}'")
+    if "supervisor_submission_id" not in sess_cols:
+        conn.execute("ALTER TABLE sessions ADD COLUMN supervisor_submission_id TEXT NOT NULL DEFAULT ''")
+    task_cols = {r[1] for r in conn.execute("PRAGMA table_info(tasks)")}
+    if "competency_tags_json" not in task_cols:
+        conn.execute("ALTER TABLE tasks ADD COLUMN competency_tags_json TEXT NOT NULL DEFAULT '[]'")
+    for table in ("procedural_sops", "memory_relations"):
+        if "status" not in {r[1] for r in conn.execute(f"PRAGMA table_info({table})")}:
+            conn.execute(f"ALTER TABLE {table} ADD COLUMN status TEXT NOT NULL DEFAULT 'active'")
+    # Raw training records stay private; only explicitly approved case extracts are shared.
+    conn.execute("UPDATE memory_episodes SET access_role='enterprise_only' "
+                 "WHERE event_type IN ('submission_defect','verified_fix','supervisor_review')")
 
     lab_cols = {r[1] for r in conn.execute("PRAGMA table_info(custom_labs)").fetchall()}
     if "project_files_json" not in lab_cols:
@@ -247,6 +324,8 @@ def _create_schema_and_seed(conn: sqlite3.Connection) -> None:
         if col_name not in norm_cols:
             conn.execute(f"ALTER TABLE enterprise_norms ADD COLUMN {col_name} {col_ddl}")
     now = utc_now_iso()
+    from app.data.career import seed_jobs
+    seed_jobs(conn, now)
 
     # Seed ready-to-use demo student & enterprise accounts if not present
     if conn.execute("SELECT COUNT(*) FROM users").fetchone()[0] == 0:

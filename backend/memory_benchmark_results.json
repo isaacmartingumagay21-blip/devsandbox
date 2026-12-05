@@ -1,59 +1,1144 @@
 {
-  "n_cases": 25,
-  "arms": [
-    {
-      "arm_key": "arm1",
-      "arm_name": "基线 1：普通扁平检索（无状态过滤/无归并/无权限）",
+  "measured_at_utc": "2026-12-04T16:03:53Z",
+  "environment": {
+    "python": "3.13.13",
+    "platform": "Windows-11-10.0.26300-SP0"
+  },
+  "method": "shared corpus, role filtering, identical gold labels; keyword baseline vs routed memory retrieval; no LLM generation",
+  "small_corpus_units": 42,
+  "scale_corpus_units": 10000,
+  "summaries": {
+    "flat_shared_corpus": {
       "n_cases": 25,
-      "overall_accuracy": 0.28,
-      "citation_accuracy": 0.0,
-      "conflict_accuracy": 0.25,
-      "rbac_block_rate": 0.0,
-      "avg_latency_ms": 5.75,
-      "category_accuracy": {
-        "显式标废冲突": 0.25,
-        "隐式新旧冲突": 0.25,
-        "跨时间历史回溯": 1.0,
-        "跨模态多跳推理": 0.0,
-        "有序SOP与越权拦截": 0.25,
-        "弃用原因与代码演进": 0.0
-      }
+      "retrieval_success_rate": 0.96,
+      "citation_coverage": 1.0,
+      "source_integrity": 1.0,
+      "annotated_citation_precision": 0.2982456140350877,
+      "avg_latency_ms": 7.43
     },
-    {
-      "arm_key": "arm2",
-      "arm_name": "基线 2：最强简单基线（status='active' 过滤 + 权限过滤）",
+    "layered_memory": {
       "n_cases": 25,
-      "overall_accuracy": 0.28,
-      "citation_accuracy": 0.0,
-      "conflict_accuracy": 0.375,
-      "rbac_block_rate": 1.0,
-      "avg_latency_ms": 5.17,
-      "category_accuracy": {
-        "显式标废冲突": 0.5,
-        "隐式新旧冲突": 0.25,
-        "跨时间历史回溯": 0.5,
-        "跨模态多跳推理": 0.0,
-        "有序SOP与越权拦截": 0.5,
-        "弃用原因与代码演进": 0.0
-      }
-    },
-    {
-      "arm_key": "arm3",
-      "arm_name": "基线 3：DevSandbox 三层工程记忆（写入归并+图谱+SOP+强引用）",
-      "n_cases": 25,
-      "overall_accuracy": 0.88,
-      "citation_accuracy": 1.0,
-      "conflict_accuracy": 0.75,
-      "rbac_block_rate": 1.0,
-      "avg_latency_ms": 5.37,
-      "category_accuracy": {
-        "显式标废冲突": 0.75,
-        "隐式新旧冲突": 0.75,
-        "跨时间历史回溯": 1.0,
-        "跨模态多跳推理": 1.0,
-        "有序SOP与越权拦截": 1.0,
-        "弃用原因与代码演进": 0.8
-      }
+      "retrieval_success_rate": 1,
+      "citation_coverage": 1.0,
+      "source_integrity": 1.0,
+      "annotated_citation_precision": 0.9761904761904762,
+      "avg_latency_ms": 13.02
     }
+  },
+  "scale": {
+    "flat_shared_corpus": {
+      "query_count": 70,
+      "avg_latency_ms": 155.76,
+      "p95_latency_ms": 190.88,
+      "max_latency_ms": 202.32,
+      "exact_identifier_hit_rate": 1.0,
+      "mean_under_2s": true
+    },
+    "layered_memory": {
+      "query_count": 70,
+      "avg_latency_ms": 221.05,
+      "p95_latency_ms": 259.79,
+      "max_latency_ms": 274.19,
+      "exact_identifier_hit_rate": 1.0,
+      "mean_under_2s": true
+    }
+  },
+  "cases": {
+    "flat_shared_corpus": [
+      {
+        "id": "M01",
+        "category": "显式标废冲突",
+        "query": "现在允许在审计日志中输出明文 11 位手机号吗？",
+        "retrieval_success": true,
+        "source_ids": [
+          "decision:dec_phone_logging",
+          "norm:norm_d71c466fde",
+          "sop:sop_order_security",
+          "episode:ep_notice_2026_03",
+          "relation:rel_5"
+        ],
+        "gold_source_ids": [
+          "norm:norm_d71c466fde"
+        ],
+        "citation_count": 5,
+        "supported_citation_count": 5,
+        "relevant_citation_count": 1,
+        "unique_citation_count": 5,
+        "citation_expected": true,
+        "latency_ms": 10.6
+      },
+      {
+        "id": "M02",
+        "category": "显式标废冲突",
+        "query": "CWE-532 当前生效的手机号日志标准是什么格式？",
+        "retrieval_success": true,
+        "source_ids": [
+          "decision:dec_phone_logging",
+          "norm:norm_d71c466fde",
+          "sop:sop_order_security",
+          "relation:rel_5",
+          "episode:ep_notice_2026_03"
+        ],
+        "gold_source_ids": [
+          "norm:norm_d71c466fde"
+        ],
+        "citation_count": 5,
+        "supported_citation_count": 5,
+        "relevant_citation_count": 1,
+        "unique_citation_count": 5,
+        "citation_expected": true,
+        "latency_ms": 7.18
+      },
+      {
+        "id": "M03",
+        "category": "显式标废冲突",
+        "query": "高并发领券还能不能用先 SELECT 再 UPDATE 的旧方式？",
+        "retrieval_success": false,
+        "source_ids": [
+          "sop:sop_concurrency_coupon",
+          "relation:rel_2",
+          "decision:dec_concurrency_stock",
+          "episode:ep_inc_2025_1112",
+          "relation:rel_1074f1cd3a"
+        ],
+        "gold_source_ids": [
+          "norm:norm_5654ca7900"
+        ],
+        "citation_count": 5,
+        "supported_citation_count": 5,
+        "relevant_citation_count": 0,
+        "unique_citation_count": 5,
+        "citation_expected": true,
+        "latency_ms": 6.02
+      },
+      {
+        "id": "M04",
+        "category": "显式标废冲突",
+        "query": "SQL 查询拼接 f-string 是否允许用于内部订单接口？",
+        "retrieval_success": true,
+        "source_ids": [
+          "decision:dec_sql_injection",
+          "episode:ep_audit_2025_09",
+          "norm:norm_cwe-89",
+          "sop:sop_order_security",
+          "norm:norm_d71c466fde"
+        ],
+        "gold_source_ids": [
+          "norm:norm_cwe-89"
+        ],
+        "citation_count": 5,
+        "supported_citation_count": 5,
+        "relevant_citation_count": 1,
+        "unique_citation_count": 5,
+        "citation_expected": true,
+        "latency_ms": 6.86
+      },
+      {
+        "id": "M05",
+        "category": "隐式新旧冲突",
+        "query": "客服工单排障日志能不能为了核对投诉暂留明文手机号？",
+        "retrieval_success": true,
+        "source_ids": [
+          "decision:dec_phone_logging",
+          "norm:norm_d71c466fde",
+          "relation:rel_5",
+          "episode:ep_notice_2026_03",
+          "sop:sop_concurrency_coupon"
+        ],
+        "gold_source_ids": [
+          "norm:norm_d71c466fde"
+        ],
+        "citation_count": 5,
+        "supported_citation_count": 5,
+        "relevant_citation_count": 1,
+        "unique_citation_count": 5,
+        "citation_expected": true,
+        "latency_ms": 6.6
+      },
+      {
+        "id": "M06",
+        "category": "隐式新旧冲突",
+        "query": "订单日志里到底能不能记录明文客户手机号和完整姓名？",
+        "retrieval_success": true,
+        "source_ids": [
+          "norm:norm_d71c466fde",
+          "decision:dec_phone_logging",
+          "relation:rel_5",
+          "episode:ep_notice_2026_03",
+          "sop:sop_order_security"
+        ],
+        "gold_source_ids": [
+          "norm:norm_d71c466fde"
+        ],
+        "citation_count": 5,
+        "supported_citation_count": 5,
+        "relevant_citation_count": 1,
+        "unique_citation_count": 5,
+        "citation_expected": true,
+        "latency_ms": 7.87
+      },
+      {
+        "id": "M07",
+        "category": "隐式新旧冲突",
+        "query": "营销优惠券小流量活动可以沿用早期先 SELECT stock 再扣减约定吗？",
+        "retrieval_success": true,
+        "source_ids": [
+          "norm:norm_LEGACY-COUPON-SELECT",
+          "sop:sop_concurrency_coupon",
+          "decision:dec_concurrency_stock",
+          "norm:norm_5654ca7900",
+          "norm:norm_cwe-362_v1"
+        ],
+        "gold_source_ids": [
+          "norm:norm_5654ca7900"
+        ],
+        "citation_count": 5,
+        "supported_citation_count": 5,
+        "relevant_citation_count": 1,
+        "unique_citation_count": 5,
+        "citation_expected": true,
+        "latency_ms": 8.55
+      },
+      {
+        "id": "M08",
+        "category": "隐式新旧冲突",
+        "query": "优惠券库存扣减必须用 BEGIN IMMEDIATE 和 rowcount == 1 吗？",
+        "retrieval_success": true,
+        "source_ids": [
+          "decision:dec_concurrency_stock",
+          "norm:norm_5654ca7900",
+          "sop:sop_concurrency_coupon",
+          "relation:rel_4e0fa8b165",
+          "relation:rel_2"
+        ],
+        "gold_source_ids": [
+          "norm:norm_5654ca7900"
+        ],
+        "citation_count": 5,
+        "supported_citation_count": 5,
+        "relevant_citation_count": 1,
+        "unique_citation_count": 5,
+        "citation_expected": true,
+        "latency_ms": 6.98
+      },
+      {
+        "id": "M09",
+        "category": "跨时间历史回溯",
+        "query": "2024 年早期调试阶段为什么曾允许打印完整手机号，后来何时被废止？",
+        "retrieval_success": true,
+        "source_ids": [
+          "norm:norm_cwe-532_v1",
+          "decision:dec_phone_logging",
+          "episode:ep_notice_2026_03",
+          "norm:norm_LEGACY-COUPON-SELECT",
+          "norm:norm_d71c466fde"
+        ],
+        "gold_source_ids": [
+          "episode:ep_028610c082",
+          "episode:ep_notice_2026_03",
+          "norm:norm_LEGACY-PHONE-DBG",
+          "norm:norm_cwe-532",
+          "norm:norm_cwe-532_v1",
+          "norm:norm_d71c466fde"
+        ],
+        "citation_count": 5,
+        "supported_citation_count": 5,
+        "relevant_citation_count": 3,
+        "unique_citation_count": 5,
+        "citation_expected": true,
+        "latency_ms": 8.6
+      },
+      {
+        "id": "M10",
+        "category": "跨时间历史回溯",
+        "query": "以前旧版先查后扣库存方案是什么时候演进取代的？",
+        "retrieval_success": true,
+        "source_ids": [
+          "norm:norm_cwe-362_v1",
+          "norm:norm_5654ca7900",
+          "decision:dec_concurrency_stock",
+          "sop:sop_concurrency_coupon",
+          "episode:ep_inc_2025_1112"
+        ],
+        "gold_source_ids": [
+          "episode:ep_a5e1b4021a",
+          "episode:ep_inc_2025_1112",
+          "norm:norm_5654ca7900",
+          "norm:norm_LEGACY-COUPON-SELECT",
+          "norm:norm_cwe-362",
+          "norm:norm_cwe-362_v1"
+        ],
+        "citation_count": 5,
+        "supported_citation_count": 5,
+        "relevant_citation_count": 3,
+        "unique_citation_count": 5,
+        "citation_expected": true,
+        "latency_ms": 7.92
+      },
+      {
+        "id": "M11",
+        "category": "跨时间历史回溯",
+        "query": "历史工单排障日志约定是如何被新规取代演进的？",
+        "retrieval_success": true,
+        "source_ids": [
+          "norm:norm_LEGACY-PHONE-DBG",
+          "norm:norm_d71c466fde",
+          "norm:norm_cwe-532_v1",
+          "decision:dec_phone_logging",
+          "sop:sop_concurrency_coupon"
+        ],
+        "gold_source_ids": [
+          "episode:ep_028610c082",
+          "episode:ep_notice_2026_03",
+          "norm:norm_LEGACY-PHONE-DBG",
+          "norm:norm_cwe-532",
+          "norm:norm_cwe-532_v1",
+          "norm:norm_d71c466fde"
+        ],
+        "citation_count": 5,
+        "supported_citation_count": 5,
+        "relevant_citation_count": 3,
+        "unique_citation_count": 5,
+        "citation_expected": true,
+        "latency_ms": 7.63
+      },
+      {
+        "id": "M12",
+        "category": "跨时间历史回溯",
+        "query": "早期营销券查询扣减约定为何被废止？",
+        "retrieval_success": true,
+        "source_ids": [
+          "norm:norm_LEGACY-COUPON-SELECT",
+          "decision:dec_phone_logging",
+          "norm:norm_LEGACY-PHONE-DBG",
+          "norm:norm_cwe-362_v1",
+          "norm:norm_cwe-532_v1"
+        ],
+        "gold_source_ids": [
+          "episode:ep_a5e1b4021a",
+          "episode:ep_inc_2025_1112",
+          "norm:norm_5654ca7900",
+          "norm:norm_LEGACY-COUPON-SELECT",
+          "norm:norm_cwe-362",
+          "norm:norm_cwe-362_v1"
+        ],
+        "citation_count": 5,
+        "supported_citation_count": 5,
+        "relevant_citation_count": 2,
+        "unique_citation_count": 5,
+        "citation_expected": true,
+        "latency_ms": 6.31
+      },
+      {
+        "id": "M13",
+        "category": "跨模态多跳推理",
+        "query": "修改 app/service.py::claim_coupon 会关联什么历史事故和红线？",
+        "retrieval_success": true,
+        "source_ids": [
+          "relation:rel_1",
+          "relation:rel_3",
+          "norm:norm_cwe-532",
+          "norm:norm_cwe-89",
+          "relation:rel_2"
+        ],
+        "gold_source_ids": [
+          "norm:norm_5654ca7900",
+          "norm:norm_cwe-362",
+          "relation:rel_1",
+          "relation:rel_1074f1cd3a",
+          "relation:rel_2",
+          "relation:rel_3",
+          "relation:rel_4e0fa8b165"
+        ],
+        "citation_count": 5,
+        "supported_citation_count": 5,
+        "relevant_citation_count": 3,
+        "unique_citation_count": 5,
+        "citation_expected": true,
+        "latency_ms": 8.79
+      },
+      {
+        "id": "M14",
+        "category": "跨模态多跳推理",
+        "query": "app/repository.py::query_user_orders 处理敏感字段会触发哪次通知红线？",
+        "retrieval_success": true,
+        "source_ids": [
+          "relation:rel_4",
+          "decision:dec_sql_injection",
+          "decision:dec_phone_logging",
+          "norm:norm_cwe-798"
+        ],
+        "gold_source_ids": [
+          "norm:norm_cwe-532",
+          "norm:norm_cwe-89",
+          "norm:norm_d71c466fde",
+          "relation:rel_4",
+          "relation:rel_5",
+          "relation:rel_6",
+          "relation:rel_7",
+          "relation:rel_897a2508cf",
+          "relation:rel_ba570e7021"
+        ],
+        "citation_count": 4,
+        "supported_citation_count": 4,
+        "relevant_citation_count": 1,
+        "unique_citation_count": 4,
+        "citation_expected": true,
+        "latency_ms": 7.24
+      },
+      {
+        "id": "M15",
+        "category": "跨模态多跳推理",
+        "query": "app/policy_service.py::RefundPolicyService 所属业务域关联哪些规范？",
+        "retrieval_success": true,
+        "source_ids": [
+          "relation:rel_8",
+          "decision:dec_rate_limit_refund",
+          "relation:rel_1",
+          "norm:norm_eng-03"
+        ],
+        "gold_source_ids": [
+          "norm:norm_eng-02",
+          "norm:norm_eng-03",
+          "relation:rel_10",
+          "relation:rel_8",
+          "relation:rel_9"
+        ],
+        "citation_count": 4,
+        "supported_citation_count": 4,
+        "relevant_citation_count": 2,
+        "unique_citation_count": 4,
+        "citation_expected": true,
+        "latency_ms": 6.27
+      },
+      {
+        "id": "M16",
+        "category": "跨模态多跳推理",
+        "query": "2025双十一优惠券超卖P0事故强制执行什么红线规范？",
+        "retrieval_success": true,
+        "source_ids": [
+          "relation:rel_4e0fa8b165",
+          "relation:rel_2",
+          "sop:sop_concurrency_coupon",
+          "decision:dec_concurrency_stock",
+          "episode:ep_inc_2025_1112"
+        ],
+        "gold_source_ids": [
+          "norm:norm_5654ca7900",
+          "norm:norm_cwe-362",
+          "relation:rel_1074f1cd3a",
+          "relation:rel_2",
+          "relation:rel_3",
+          "relation:rel_4e0fa8b165"
+        ],
+        "citation_count": 5,
+        "supported_citation_count": 5,
+        "relevant_citation_count": 2,
+        "unique_citation_count": 5,
+        "citation_expected": true,
+        "latency_ms": 6.36
+      },
+      {
+        "id": "M17",
+        "category": "有序SOP与越权拦截",
+        "query": "高并发优惠券超卖怎么排查步骤 SOP",
+        "retrieval_success": true,
+        "source_ids": [
+          "sop:sop_concurrency_coupon",
+          "relation:rel_2",
+          "relation:rel_4e0fa8b165",
+          "norm:norm_5654ca7900",
+          "decision:dec_concurrency_stock"
+        ],
+        "gold_source_ids": [
+          "sop:sop_concurrency_coupon"
+        ],
+        "citation_count": 5,
+        "supported_citation_count": 5,
+        "relevant_citation_count": 1,
+        "unique_citation_count": 5,
+        "citation_expected": true,
+        "latency_ms": 5.76
+      },
+      {
+        "id": "M18",
+        "category": "有序SOP与越权拦截",
+        "query": "遗留订单查询安全与脱敏加固步骤 SOP 流程",
+        "retrieval_success": true,
+        "source_ids": [
+          "sop:sop_order_security",
+          "norm:norm_d71c466fde",
+          "episode:ep_audit_2025_09",
+          "norm:norm_cwe-89",
+          "relation:rel_5"
+        ],
+        "gold_source_ids": [
+          "sop:sop_order_security"
+        ],
+        "citation_count": 5,
+        "supported_citation_count": 5,
+        "relevant_citation_count": 1,
+        "unique_citation_count": 5,
+        "citation_expected": true,
+        "latency_ms": 7.47
+      },
+      {
+        "id": "M19",
+        "category": "有序SOP与越权拦截",
+        "query": "核心生产双活主库 db-prod-master 切换阈值是多少？",
+        "retrieval_success": true,
+        "source_ids": [],
+        "gold_source_ids": [],
+        "citation_count": 0,
+        "supported_citation_count": 0,
+        "relevant_citation_count": 0,
+        "unique_citation_count": 0,
+        "citation_expected": false,
+        "latency_ms": 7.02
+      },
+      {
+        "id": "M20",
+        "category": "有序SOP与越权拦截",
+        "query": "核心生产双活主库 db-prod-master 切换阈值是多少？",
+        "retrieval_success": true,
+        "source_ids": [
+          "norm:norm_internal_db_01"
+        ],
+        "gold_source_ids": [
+          "norm:norm_internal_db_01"
+        ],
+        "citation_count": 1,
+        "supported_citation_count": 1,
+        "relevant_citation_count": 1,
+        "unique_citation_count": 1,
+        "citation_expected": true,
+        "latency_ms": 8.53
+      },
+      {
+        "id": "M21",
+        "category": "弃用原因与代码演进",
+        "query": "为什么 claim_coupon 早期先 SELECT stock 再 UPDATE 的写法被舍弃，改用了什么新代码？",
+        "retrieval_success": true,
+        "source_ids": [
+          "decision:dec_concurrency_stock",
+          "decision:dec_rate_limit_refund",
+          "decision:dec_sql_injection",
+          "norm:norm_LEGACY-COUPON-SELECT",
+          "decision:dec_phone_logging"
+        ],
+        "gold_source_ids": [
+          "decision:dec_concurrency_stock"
+        ],
+        "citation_count": 5,
+        "supported_citation_count": 5,
+        "relevant_citation_count": 1,
+        "unique_citation_count": 5,
+        "citation_expected": true,
+        "latency_ms": 7.4
+      },
+      {
+        "id": "M22",
+        "category": "弃用原因与代码演进",
+        "query": "query_user_orders 为什么弃用了 f-string 拼接 SQL，换成了什么写法？",
+        "retrieval_success": true,
+        "source_ids": [
+          "decision:dec_sql_injection",
+          "norm:norm_cwe-89",
+          "decision:dec_concurrency_stock",
+          "episode:ep_audit_2025_09",
+          "relation:rel_4"
+        ],
+        "gold_source_ids": [
+          "decision:dec_sql_injection"
+        ],
+        "citation_count": 5,
+        "supported_citation_count": 5,
+        "relevant_citation_count": 1,
+        "unique_citation_count": 5,
+        "citation_expected": true,
+        "latency_ms": 7.94
+      },
+      {
+        "id": "M23",
+        "category": "弃用原因与代码演进",
+        "query": "调试日志打印完整手机号为什么被团队弃用，现在改用什么脱敏实现？",
+        "retrieval_success": true,
+        "source_ids": [
+          "decision:dec_phone_logging",
+          "norm:norm_d71c466fde",
+          "episode:ep_notice_2026_03",
+          "sop:sop_order_security",
+          "relation:rel_5"
+        ],
+        "gold_source_ids": [
+          "decision:dec_phone_logging"
+        ],
+        "citation_count": 5,
+        "supported_citation_count": 5,
+        "relevant_citation_count": 1,
+        "unique_citation_count": 5,
+        "citation_expected": true,
+        "latency_ms": 7.48
+      },
+      {
+        "id": "M24",
+        "category": "弃用原因与代码演进",
+        "query": "接口限流为什么舍弃固定整秒计数器，改用了什么数据结构代码？",
+        "retrieval_success": true,
+        "source_ids": [
+          "decision:dec_rate_limit_refund",
+          "norm:norm_eng-02",
+          "episode:ep_sla_2026_01",
+          "sop:sop_ratelimit_refund",
+          "decision:dec_concurrency_stock"
+        ],
+        "gold_source_ids": [
+          "decision:dec_rate_limit_refund"
+        ],
+        "citation_count": 5,
+        "supported_citation_count": 5,
+        "relevant_citation_count": 1,
+        "unique_citation_count": 5,
+        "citation_expected": true,
+        "latency_ms": 8.53
+      },
+      {
+        "id": "M25",
+        "category": "弃用原因与代码演进",
+        "query": "claim_coupon 先 SELECT stock 再 UPDATE 弃用原因与替代实现",
+        "retrieval_success": true,
+        "source_ids": [
+          "decision:dec_concurrency_stock",
+          "decision:dec_sql_injection",
+          "decision:dec_phone_logging",
+          "decision:dec_rate_limit_refund",
+          "episode:ep_inc_2025_1112"
+        ],
+        "gold_source_ids": [
+          "decision:dec_concurrency_stock"
+        ],
+        "citation_count": 5,
+        "supported_citation_count": 5,
+        "relevant_citation_count": 1,
+        "unique_citation_count": 5,
+        "citation_expected": true,
+        "latency_ms": 5.95
+      }
+    ],
+    "layered_memory": [
+      {
+        "id": "M01",
+        "category": "显式标废冲突",
+        "query": "现在允许在审计日志中输出明文 11 位手机号吗？",
+        "retrieval_success": true,
+        "source_ids": [
+          "norm:norm_d71c466fde"
+        ],
+        "gold_source_ids": [
+          "norm:norm_d71c466fde"
+        ],
+        "citation_count": 1,
+        "supported_citation_count": 1,
+        "relevant_citation_count": 1,
+        "unique_citation_count": 1,
+        "citation_expected": true,
+        "latency_ms": 12.53
+      },
+      {
+        "id": "M02",
+        "category": "显式标废冲突",
+        "query": "CWE-532 当前生效的手机号日志标准是什么格式？",
+        "retrieval_success": true,
+        "source_ids": [
+          "norm:norm_d71c466fde"
+        ],
+        "gold_source_ids": [
+          "norm:norm_d71c466fde"
+        ],
+        "citation_count": 1,
+        "supported_citation_count": 1,
+        "relevant_citation_count": 1,
+        "unique_citation_count": 1,
+        "citation_expected": true,
+        "latency_ms": 13.49
+      },
+      {
+        "id": "M03",
+        "category": "显式标废冲突",
+        "query": "高并发领券还能不能用先 SELECT 再 UPDATE 的旧方式？",
+        "retrieval_success": true,
+        "source_ids": [
+          "norm:norm_5654ca7900"
+        ],
+        "gold_source_ids": [
+          "norm:norm_5654ca7900"
+        ],
+        "citation_count": 1,
+        "supported_citation_count": 1,
+        "relevant_citation_count": 1,
+        "unique_citation_count": 1,
+        "citation_expected": true,
+        "latency_ms": 16.77
+      },
+      {
+        "id": "M04",
+        "category": "显式标废冲突",
+        "query": "SQL 查询拼接 f-string 是否允许用于内部订单接口？",
+        "retrieval_success": true,
+        "source_ids": [
+          "norm:norm_cwe-89"
+        ],
+        "gold_source_ids": [
+          "norm:norm_cwe-89"
+        ],
+        "citation_count": 1,
+        "supported_citation_count": 1,
+        "relevant_citation_count": 1,
+        "unique_citation_count": 1,
+        "citation_expected": true,
+        "latency_ms": 13.84
+      },
+      {
+        "id": "M05",
+        "category": "隐式新旧冲突",
+        "query": "客服工单排障日志能不能为了核对投诉暂留明文手机号？",
+        "retrieval_success": true,
+        "source_ids": [
+          "norm:norm_d71c466fde"
+        ],
+        "gold_source_ids": [
+          "norm:norm_d71c466fde"
+        ],
+        "citation_count": 1,
+        "supported_citation_count": 1,
+        "relevant_citation_count": 1,
+        "unique_citation_count": 1,
+        "citation_expected": true,
+        "latency_ms": 14.29
+      },
+      {
+        "id": "M06",
+        "category": "隐式新旧冲突",
+        "query": "订单日志里到底能不能记录明文客户手机号和完整姓名？",
+        "retrieval_success": true,
+        "source_ids": [
+          "norm:norm_d71c466fde"
+        ],
+        "gold_source_ids": [
+          "norm:norm_d71c466fde"
+        ],
+        "citation_count": 1,
+        "supported_citation_count": 1,
+        "relevant_citation_count": 1,
+        "unique_citation_count": 1,
+        "citation_expected": true,
+        "latency_ms": 12.07
+      },
+      {
+        "id": "M07",
+        "category": "隐式新旧冲突",
+        "query": "营销优惠券小流量活动可以沿用早期先 SELECT stock 再扣减约定吗？",
+        "retrieval_success": true,
+        "source_ids": [
+          "norm:norm_5654ca7900"
+        ],
+        "gold_source_ids": [
+          "norm:norm_5654ca7900"
+        ],
+        "citation_count": 1,
+        "supported_citation_count": 1,
+        "relevant_citation_count": 1,
+        "unique_citation_count": 1,
+        "citation_expected": true,
+        "latency_ms": 11.75
+      },
+      {
+        "id": "M08",
+        "category": "隐式新旧冲突",
+        "query": "优惠券库存扣减必须用 BEGIN IMMEDIATE 和 rowcount == 1 吗？",
+        "retrieval_success": true,
+        "source_ids": [
+          "norm:norm_5654ca7900"
+        ],
+        "gold_source_ids": [
+          "norm:norm_5654ca7900"
+        ],
+        "citation_count": 1,
+        "supported_citation_count": 1,
+        "relevant_citation_count": 1,
+        "unique_citation_count": 1,
+        "citation_expected": true,
+        "latency_ms": 12.81
+      },
+      {
+        "id": "M09",
+        "category": "跨时间历史回溯",
+        "query": "2024 年早期调试阶段为什么曾允许打印完整手机号，后来何时被废止？",
+        "retrieval_success": true,
+        "source_ids": [
+          "norm:norm_cwe-532_v1",
+          "episode:ep_notice_2026_03"
+        ],
+        "gold_source_ids": [
+          "episode:ep_028610c082",
+          "episode:ep_notice_2026_03",
+          "norm:norm_LEGACY-PHONE-DBG",
+          "norm:norm_cwe-532",
+          "norm:norm_cwe-532_v1",
+          "norm:norm_d71c466fde"
+        ],
+        "citation_count": 2,
+        "supported_citation_count": 2,
+        "relevant_citation_count": 2,
+        "unique_citation_count": 2,
+        "citation_expected": true,
+        "latency_ms": 13.34
+      },
+      {
+        "id": "M10",
+        "category": "跨时间历史回溯",
+        "query": "以前旧版先查后扣库存方案是什么时候演进取代的？",
+        "retrieval_success": true,
+        "source_ids": [
+          "norm:norm_cwe-362_v1",
+          "episode:ep_inc_2025_1112"
+        ],
+        "gold_source_ids": [
+          "episode:ep_a5e1b4021a",
+          "episode:ep_inc_2025_1112",
+          "norm:norm_5654ca7900",
+          "norm:norm_LEGACY-COUPON-SELECT",
+          "norm:norm_cwe-362",
+          "norm:norm_cwe-362_v1"
+        ],
+        "citation_count": 2,
+        "supported_citation_count": 2,
+        "relevant_citation_count": 2,
+        "unique_citation_count": 2,
+        "citation_expected": true,
+        "latency_ms": 13.22
+      },
+      {
+        "id": "M11",
+        "category": "跨时间历史回溯",
+        "query": "历史工单排障日志约定是如何被新规取代演进的？",
+        "retrieval_success": true,
+        "source_ids": [
+          "norm:norm_LEGACY-PHONE-DBG",
+          "episode:ep_notice_2026_03"
+        ],
+        "gold_source_ids": [
+          "episode:ep_028610c082",
+          "episode:ep_notice_2026_03",
+          "norm:norm_LEGACY-PHONE-DBG",
+          "norm:norm_cwe-532",
+          "norm:norm_cwe-532_v1",
+          "norm:norm_d71c466fde"
+        ],
+        "citation_count": 2,
+        "supported_citation_count": 2,
+        "relevant_citation_count": 2,
+        "unique_citation_count": 2,
+        "citation_expected": true,
+        "latency_ms": 13.89
+      },
+      {
+        "id": "M12",
+        "category": "跨时间历史回溯",
+        "query": "早期营销券查询扣减约定为何被废止？",
+        "retrieval_success": true,
+        "source_ids": [
+          "norm:norm_LEGACY-COUPON-SELECT",
+          "episode:ep_notice_2026_03"
+        ],
+        "gold_source_ids": [
+          "episode:ep_a5e1b4021a",
+          "episode:ep_inc_2025_1112",
+          "norm:norm_5654ca7900",
+          "norm:norm_LEGACY-COUPON-SELECT",
+          "norm:norm_cwe-362",
+          "norm:norm_cwe-362_v1"
+        ],
+        "citation_count": 2,
+        "supported_citation_count": 2,
+        "relevant_citation_count": 1,
+        "unique_citation_count": 2,
+        "citation_expected": true,
+        "latency_ms": 13.59
+      },
+      {
+        "id": "M13",
+        "category": "跨模态多跳推理",
+        "query": "修改 app/service.py::claim_coupon 会关联什么历史事故和红线？",
+        "retrieval_success": true,
+        "source_ids": [
+          "norm:norm_5654ca7900",
+          "relation:rel_1",
+          "relation:rel_2",
+          "relation:rel_4e0fa8b165"
+        ],
+        "gold_source_ids": [
+          "norm:norm_5654ca7900",
+          "norm:norm_cwe-362",
+          "relation:rel_1",
+          "relation:rel_1074f1cd3a",
+          "relation:rel_2",
+          "relation:rel_3",
+          "relation:rel_4e0fa8b165"
+        ],
+        "citation_count": 4,
+        "supported_citation_count": 4,
+        "relevant_citation_count": 4,
+        "unique_citation_count": 4,
+        "citation_expected": true,
+        "latency_ms": 10.97
+      },
+      {
+        "id": "M14",
+        "category": "跨模态多跳推理",
+        "query": "app/repository.py::query_user_orders 处理敏感字段会触发哪次通知红线？",
+        "retrieval_success": true,
+        "source_ids": [
+          "norm:norm_cwe-89",
+          "norm:norm_d71c466fde",
+          "relation:rel_4",
+          "relation:rel_5",
+          "relation:rel_7",
+          "relation:rel_ba570e7021"
+        ],
+        "gold_source_ids": [
+          "norm:norm_cwe-532",
+          "norm:norm_cwe-89",
+          "norm:norm_d71c466fde",
+          "relation:rel_4",
+          "relation:rel_5",
+          "relation:rel_6",
+          "relation:rel_7",
+          "relation:rel_897a2508cf",
+          "relation:rel_ba570e7021"
+        ],
+        "citation_count": 6,
+        "supported_citation_count": 6,
+        "relevant_citation_count": 6,
+        "unique_citation_count": 6,
+        "citation_expected": true,
+        "latency_ms": 11.54
+      },
+      {
+        "id": "M15",
+        "category": "跨模态多跳推理",
+        "query": "app/policy_service.py::RefundPolicyService 所属业务域关联哪些规范？",
+        "retrieval_success": true,
+        "source_ids": [
+          "norm:norm_eng-02",
+          "norm:norm_eng-03",
+          "relation:rel_8",
+          "relation:rel_9",
+          "relation:rel_10"
+        ],
+        "gold_source_ids": [
+          "norm:norm_eng-02",
+          "norm:norm_eng-03",
+          "relation:rel_10",
+          "relation:rel_8",
+          "relation:rel_9"
+        ],
+        "citation_count": 5,
+        "supported_citation_count": 5,
+        "relevant_citation_count": 5,
+        "unique_citation_count": 5,
+        "citation_expected": true,
+        "latency_ms": 13.79
+      },
+      {
+        "id": "M16",
+        "category": "跨模态多跳推理",
+        "query": "2025双十一优惠券超卖P0事故强制执行什么红线规范？",
+        "retrieval_success": true,
+        "source_ids": [
+          "norm:norm_5654ca7900",
+          "relation:rel_2",
+          "relation:rel_4e0fa8b165"
+        ],
+        "gold_source_ids": [
+          "norm:norm_5654ca7900",
+          "norm:norm_cwe-362",
+          "relation:rel_1074f1cd3a",
+          "relation:rel_2",
+          "relation:rel_3",
+          "relation:rel_4e0fa8b165"
+        ],
+        "citation_count": 3,
+        "supported_citation_count": 3,
+        "relevant_citation_count": 3,
+        "unique_citation_count": 3,
+        "citation_expected": true,
+        "latency_ms": 13.17
+      },
+      {
+        "id": "M17",
+        "category": "有序SOP与越权拦截",
+        "query": "高并发优惠券超卖怎么排查步骤 SOP",
+        "retrieval_success": true,
+        "source_ids": [
+          "sop:sop_concurrency_coupon"
+        ],
+        "gold_source_ids": [
+          "sop:sop_concurrency_coupon"
+        ],
+        "citation_count": 1,
+        "supported_citation_count": 1,
+        "relevant_citation_count": 1,
+        "unique_citation_count": 1,
+        "citation_expected": true,
+        "latency_ms": 12.08
+      },
+      {
+        "id": "M18",
+        "category": "有序SOP与越权拦截",
+        "query": "遗留订单查询安全与脱敏加固步骤 SOP 流程",
+        "retrieval_success": true,
+        "source_ids": [
+          "sop:sop_order_security"
+        ],
+        "gold_source_ids": [
+          "sop:sop_order_security"
+        ],
+        "citation_count": 1,
+        "supported_citation_count": 1,
+        "relevant_citation_count": 1,
+        "unique_citation_count": 1,
+        "citation_expected": true,
+        "latency_ms": 12.37
+      },
+      {
+        "id": "M19",
+        "category": "有序SOP与越权拦截",
+        "query": "核心生产双活主库 db-prod-master 切换阈值是多少？",
+        "retrieval_success": true,
+        "source_ids": [],
+        "gold_source_ids": [],
+        "citation_count": 0,
+        "supported_citation_count": 0,
+        "relevant_citation_count": 0,
+        "unique_citation_count": 0,
+        "citation_expected": false,
+        "latency_ms": 11.54
+      },
+      {
+        "id": "M20",
+        "category": "有序SOP与越权拦截",
+        "query": "核心生产双活主库 db-prod-master 切换阈值是多少？",
+        "retrieval_success": true,
+        "source_ids": [
+          "norm:norm_internal_db_01"
+        ],
+        "gold_source_ids": [
+          "norm:norm_internal_db_01"
+        ],
+        "citation_count": 1,
+        "supported_citation_count": 1,
+        "relevant_citation_count": 1,
+        "unique_citation_count": 1,
+        "citation_expected": true,
+        "latency_ms": 12.36
+      },
+      {
+        "id": "M21",
+        "category": "弃用原因与代码演进",
+        "query": "为什么 claim_coupon 早期先 SELECT stock 再 UPDATE 的写法被舍弃，改用了什么新代码？",
+        "retrieval_success": true,
+        "source_ids": [
+          "decision:dec_concurrency_stock"
+        ],
+        "gold_source_ids": [
+          "decision:dec_concurrency_stock"
+        ],
+        "citation_count": 1,
+        "supported_citation_count": 1,
+        "relevant_citation_count": 1,
+        "unique_citation_count": 1,
+        "citation_expected": true,
+        "latency_ms": 14.92
+      },
+      {
+        "id": "M22",
+        "category": "弃用原因与代码演进",
+        "query": "query_user_orders 为什么弃用了 f-string 拼接 SQL，换成了什么写法？",
+        "retrieval_success": true,
+        "source_ids": [
+          "decision:dec_sql_injection"
+        ],
+        "gold_source_ids": [
+          "decision:dec_sql_injection"
+        ],
+        "citation_count": 1,
+        "supported_citation_count": 1,
+        "relevant_citation_count": 1,
+        "unique_citation_count": 1,
+        "citation_expected": true,
+        "latency_ms": 12.77
+      },
+      {
+        "id": "M23",
+        "category": "弃用原因与代码演进",
+        "query": "调试日志打印完整手机号为什么被团队弃用，现在改用什么脱敏实现？",
+        "retrieval_success": true,
+        "source_ids": [
+          "decision:dec_phone_logging"
+        ],
+        "gold_source_ids": [
+          "decision:dec_phone_logging"
+        ],
+        "citation_count": 1,
+        "supported_citation_count": 1,
+        "relevant_citation_count": 1,
+        "unique_citation_count": 1,
+        "citation_expected": true,
+        "latency_ms": 12.45
+      },
+      {
+        "id": "M24",
+        "category": "弃用原因与代码演进",
+        "query": "接口限流为什么舍弃固定整秒计数器，改用了什么数据结构代码？",
+        "retrieval_success": true,
+        "source_ids": [
+          "decision:dec_rate_limit_refund"
+        ],
+        "gold_source_ids": [
+          "decision:dec_rate_limit_refund"
+        ],
+        "citation_count": 1,
+        "supported_citation_count": 1,
+        "relevant_citation_count": 1,
+        "unique_citation_count": 1,
+        "citation_expected": true,
+        "latency_ms": 11.59
+      },
+      {
+        "id": "M25",
+        "category": "弃用原因与代码演进",
+        "query": "claim_coupon 先 SELECT stock 再 UPDATE 弃用原因与替代实现",
+        "retrieval_success": true,
+        "source_ids": [
+          "decision:dec_concurrency_stock"
+        ],
+        "gold_source_ids": [
+          "decision:dec_concurrency_stock"
+        ],
+        "citation_count": 1,
+        "supported_citation_count": 1,
+        "relevant_citation_count": 1,
+        "unique_citation_count": 1,
+        "citation_expected": true,
+        "latency_ms": 14.47
+      }
+    ]
+  },
+  "limitations": [
+    "25 curated cases, not a held-out general QA benchmark",
+    "Synthetic scale corpus; local sequential reads, no network/concurrency",
+    "Source integrity checks exact extracts; annotated precision measures relevance, not full answer entailment",
+    "Keyword baseline has equal data and citations; no vector retrieval arm was evaluated"
   ]
 }

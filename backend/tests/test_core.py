@@ -1,12 +1,10 @@
 """Core automated verification tests for DevSandbox engines and APIs."""
 
 import os
+import json
 import sys
 import tempfile
 from pathlib import Path
-
-# Use an isolated temporary database so tests never pollute the demo database
-os.environ["DEVSANDBOX_DB_PATH"] = os.path.join(tempfile.mkdtemp(prefix="devsandbox_test_"), "test.db")
 
 from fastapi.testclient import TestClient
 
@@ -130,7 +128,8 @@ def test_scoring_redline_veto_sha256_and_sanitizer():
     assert "192.168.1.10" not in san["sanitized_text"]
 
 
-def test_auth_rbac_and_password_hashing():
+def test_auth_rbac_and_password_hashing(monkeypatch):
+    monkeypatch.setenv("ENTERPRISE_INVITE_CODE", "test-invite")
     h = hash_password("pass1234")
     assert verify_password("pass1234", h) is True
     assert verify_password("wrong", h) is False
@@ -165,6 +164,7 @@ def test_auth_rbac_and_password_hashing():
                 "display_name": "陈主管",
                 "role": "enterprise",
                 "org_name": "云起科技",
+                "enterprise_invite_code": "test-invite",
             },
         )
         assert reg_ent.status_code == 200
@@ -501,8 +501,9 @@ def test_layered_memory_consolidation_rbac_multihop_and_sop():
         is_redline=True,
         content="所有订单查询日志禁止明文记录 11 位手机号，统一脱敏为 138****5678 格式。",
         access_role="all",
+        supersedes_codes=["CWE-532"],
     )
-    assert res_up["consolidation_action"] in ("supersede_conflict", "revise")
+    assert res_up["consolidation_action"] in ("supersede_explicit", "revise")
     assert res_up["supersedes_code"] != ""
 
     with db_session() as conn:
@@ -523,9 +524,18 @@ def test_layered_memory_consolidation_rbac_multihop_and_sop():
         qa_r = client.post(f"/api/intern/sessions/{sid}/targeted-qa/generate", headers=stu_headers)
         assert qa_r.status_code == 200
         assert len(qa_r.json()["questions"]) >= 2
+        assert client.post(f"/api/enterprise/reports/{sid}/consolidate-sop", headers=ent_headers).status_code == 409
+        submit = client.post(f"/api/intern/sessions/{sid}/submit", headers=stu_headers,
+                             json={"code": GOLDEN_LABS["lab_concurrency_hotfix"]["reference_code"]})
+        assert submit.status_code == 200
+        assert submit.json()["latest_submission"]["sandbox_passed"]
+        client.post(f"/api/enterprise/reports/{sid}/decision", headers=ent_headers,
+                    json={"decision": "approved", "note": "使用事务和条件更新，压测验证通过。"})
         sop_r = client.post(f"/api/enterprise/reports/{sid}/consolidate-sop", headers=ent_headers)
-        assert sop_r.status_code == 200
-        assert len(sop_r.json()["steps"]) == 4
+        assert sop_r.status_code == 200, sop_r.text
+        assert len(sop_r.json()["steps"]) == 5
+        assert "BEGIN IMMEDIATE" in "\n".join(sop_r.json()["steps"])
+        assert sop_r.json()["validation"]["passed"]
 
     # 5. Zero-API AST deprecated pattern detection, intern weakness lifecycle & 0.35x exponential decay
     from app.engine.memory_engine import (

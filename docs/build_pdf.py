@@ -211,24 +211,19 @@ def build() -> None:
     bench = _load_json(BACKEND_DIR / "benchmark_results.json", {"arms": []})
     arms = bench.get("arms", [])
     mem_bench = _load_json(BACKEND_DIR / "memory_benchmark_results.json", {"arms": []})
-    mem_arms = mem_bench.get("arms", [])
-
     mem_bench_rows = ""
-    for m in mem_arms:
-        cats = m.get("category_accuracy", {})
-        mem_bench_rows += f"""
-        <tr>
-          <td><strong>{_esc(m['arm_name'])}</strong></td>
-          <td class="num">{m['overall_accuracy']*100:.1f}%</td>
-          <td class="num">{m['conflict_accuracy']*100:.1f}%</td>
-          <td class="num">{cats.get('跨时间历史回溯', 0)*100:.1f}%</td>
-          <td class="num">{cats.get('跨模态多跳推理', 0)*100:.1f}%</td>
-          <td class="num">{cats.get('弃用原因与代码演进', 0)*100:.1f}%</td>
-          <td class="num">{m['citation_accuracy']*100:.1f}%</td>
-          <td class="num">{m['rbac_block_rate']*100:.1f}%</td>
-          <td class="num">{m['avg_latency_ms']:.2f} ms</td>
-        </tr>
-        """
+    for name, m in mem_bench.get("summaries", {}).items():
+        mem_bench_rows += (
+            f"<tr><td>{_esc(name)}</td><td>{m['retrieval_success_rate']:.1%}</td>"
+            f"<td>{m['citation_coverage']:.1%}</td><td>{m['source_integrity']:.1%}</td>"
+            f"<td>{m['annotated_citation_precision']:.1%}</td><td>{m['avg_latency_ms']:.2f} ms</td></tr>"
+        )
+    mem_scale_rows = ""
+    for name, m in mem_bench.get("scale", {}).items():
+        mem_scale_rows += (
+            f"<tr><td>{_esc(name)}</td><td>{m['query_count']}</td><td>{m['avg_latency_ms']:.2f} ms</td>"
+            f"<td>{m['p95_latency_ms']:.2f} ms</td><td>{m['exact_identifier_hit_rate']:.1%}</td></tr>"
+        )
 
     bench_rows = ""
     for a in arms:
@@ -645,7 +640,7 @@ def build() -> None:
 </div>
 
 <h3>2.3 数据库持久化设计与双维度多层记忆流水线（0 额外 API 开销）</h3>
-<p>系统基于内置 SQLite（开启 WAL 模式，位于 <code>backend/data/devsandbox.db</code>）持久化全部业务状态，并在 <strong>0 额外外部大模型 API 调用</strong>下完成记忆的写入、归并、提炼、按需唤醒与衰减遗忘：</p>
+<p>系统基于内置 SQLite（开启 WAL 模式，位于 <code>backend/data/devsandbox.db</code>）持久化全部业务状态，业务记录与三层记忆统一入库；主管批准且最新提交通过验证后，在 <strong>0 额外外部大模型 API 调用</strong>下发布脱敏修复案例、图谱关系和操作流程。SQLite 文件保留能力取决于部署位置：</p>
 <table>
   <thead>
     <tr>
@@ -657,8 +652,8 @@ def build() -> None:
   <tbody>
     <tr><td><code>users</code> / <code>auth_tokens</code></td><td>username, password_hash, role (<code>intern</code>/<code>enterprise</code>), token</td><td>双角色注册登录、PBKDF2-HMAC-SHA256 校验与 RBAC 角色隔离</td></tr>
     <tr><td><code>memory_episodes</code><br/>（情景记忆流）</td><td>event_type, topic, actor, why_abandoned, bad/good_code_snippet, consolidated_to</td><td>自动捕获沙箱缺陷/通过 diff、主管终审批注与规范变更，保留原始事实</td></tr>
-    <tr><td><code>decision_evolutions</code><br/>（语义决策演进）</td><td>code_symbol, deprecated_code, replacement_code, why_abandoned, incident_ref, linked_sop_id</td><td>通过本地 Python AST + <code>difflib</code> 从事件流提炼“为什么弃用旧写法→改用何种新代码”</td></tr>
-    <tr><td><code>procedural_sops</code> / <code>memory_relations</code></td><td>steps_json, source_refs_json, source_entity, target_entity, access_role</td><td>跨模态异构图谱（补充 AST 之外的业务/事故关联）与标准化 4 步排障 SOP</td></tr>
+    <tr><td><code>decision_evolutions</code><br/>（语义决策演进）</td><td>code_symbol, deprecated_code, replacement_code, why_abandoned, incident_ref, linked_sop_id</td><td>预置示例演进经验；真实新增修复经验保存于 memory_case_studies，经主管批准后发布</td></tr>
+    <tr><td><code>procedural_sops</code> / <code>memory_relations</code></td><td>steps_json, source_refs_json, source_entity, target_entity, access_role</td><td>跨模态异构图谱（补充 AST 之外的业务/事故关联）与带代码差异、验收条件与异常分支的 SOP</td></tr>
     <tr><td><code>intern_memory_states</code><br/>（个人成长衰减）</td><td>user_id, topic, error_streak, weakness_weight, status (<code>reinforcing</code>/<code>digested</code>)</td><td>追踪个人薄弱项调控提示细致度，独立压测通过后按 <code>0.35x</code> 指数衰减淡出（不入考核）</td></tr>
     <tr><td><code>enterprise_norms</code> / <code>tasks</code> / <code>sessions</code> / <code>submissions</code> / <code>token_ledger</code></td><td>version, status, supersedes_code, access_role, diff_text, delivery_ready, cache_hit_tokens</td><td>版本化规范归并（动态构成静态工作记忆 Prefix Cache）与实训全链路账本审计</td></tr>
   </tbody>
@@ -718,35 +713,12 @@ def build() -> None:
   (3) <strong>真实三层降本增效</strong>：0 词元门禁在 1ms、¥0 成本下直接拦截 4 例违规样本，静态规范前缀跑出 <strong>39.8%（10,368 Tokens）真实缓存命中率</strong>，综合费用比 Arm 2 降低 <strong>29.6%</strong>、平均耗时提速 <strong>50.3%</strong>。
 </div>
 
-<h3>3.3 多层工程记忆与旧方案弃用溯源对照实验（n=25 · 0 额外 API 开销）</h3>
-<p>
-  针对“AI Coding 易照抄废止规范、无法回答旧代码为何弃用、跨模块影响漏判、高密规范越权泄露”四类工程痛点，基于 25 道覆盖显式标废冲突、隐式新旧冲突（旧文未改状态）、跨时间回溯、跨模态多跳、弃用原因与代码演进、有序 SOP 与越权拦截的测试集（脚本 <code>backend/scripts/run_memory_benchmark.py</code>，全程 0 次外部 LLM API 调用）开展三组对比实测：
-</p>
-
-<table>
-  <thead>
-    <tr>
-      <th>实验组别</th>
-      <th class="num">总准确率</th>
-      <th class="num">冲突处理<br/>正确率</th>
-      <th class="num">历史演进<br/>回溯</th>
-      <th class="num">跨模态<br/>多跳推理</th>
-      <th class="num">弃用原因<br/>代码演进</th>
-      <th class="num">强制版本<br/>引用率</th>
-      <th class="num">越权拦截率</th>
-      <th class="num">平均耗时</th>
-    </tr>
-  </thead>
-  <tbody>
-    {mem_bench_rows}
-  </tbody>
-</table>
-
-<div class="callout callout-info">
-  <strong>对强基线（Arm 2）与性价比的诚实结论：</strong>
-  (1) 当旧文档已被人工显式标注 <code>superseded</code> 且涉及越权访问时，简单元数据+权限过滤（Arm 2）已可达到 <strong>100.0% 越权拦截率</strong>；但因简单过滤直接丢弃旧版本且缺少事件到代码的演化链，面对<strong>“历史回溯”（50.0%）、“隐式冲突”（25.0%）、“跨模态多跳”（0.0%）与“旧代码为何被舍弃及换用何种新代码”（0.0%）</strong>均难以胜任；
-  (2) 本系统（Arm 3）利用代码域结构化特征（本地 AST + <code>difflib</code> + 写入冲突归并 + 3 跳 BFS + 指数衰减），在<strong>不消耗任何外部 LLM API 费用（¥0.00）、平均 5.37 ms 延迟</strong>下将 25 题总准确率提升至 <strong>88.0%</strong>（其中“弃用原因与代码演进”从 0.0% 提升至 <strong>80.0%</strong>、引用准确率与越权拦截率均达 <strong>100.0%</strong>，尚有 3 题复杂口语表述待后续语料扩展），既解决 RAG 停留在“查文档”的短板，又守住 OPC 一人公司词元性价比红线。
-</div>
+<h3>3.3 三层工程记忆：共享语料检索对照与规模评测</h3>
+<p>两组读取相同规范、事件、关系边、决策、案例与 SOP，均提供来源引用，并使用相同预标注评分。基线为关键词检索，不代表所有 RAG 实现。</p>
+<table><thead><tr><th>方法</th><th>证据检索成功率</th><th>引用覆盖率</th><th>来源原文一致率</th><th>标注引用相关率</th><th>平均耗时</th></tr></thead><tbody>{mem_bench_rows}</tbody></table>
+<p>规模评测包含 {mem_bench.get('scale_corpus_units', '尚未评测')} 个知识单元，记录数据库读取与证据组装耗时，不包含大模型生成。</p>
+<table><thead><tr><th>方法</th><th>查询次数</th><th>平均耗时</th><th>P95</th><th>合成编号命中率</th></tr></thead><tbody>{mem_scale_rows}</tbody></table>
+<div class="callout callout-info"><strong>评测边界：</strong>25个人工案例和本机合成规模数据。证据命中率不等于答案准确率；来源原文一致不等于引用支持结论。尚未验证生成答案引用正确率≥85%。详细逐题结果见 memory_benchmark_results.json。</div>
 
 <h3>3.4 系统界面展示与实机验证导览</h3>
 {screenshots_html}
@@ -799,7 +771,7 @@ def build() -> None:
     <li><strong>隔离安全边界</strong>：当前本地原型采用 <strong>AST 静态预检 + 受限进程隔离 + 5 秒超时熔断 + 临时克隆库</strong> 轻量机制，尚未部署操作系统级容器隔离；生产上线前必须迁移至 Docker / gVisor 或微虚拟机沙盒。</li>
     <li><strong>防代写核验局限</strong>：限时 90 秒追问 + <code>onPaste</code> 监测可显著抬高外部 AI 无脑代写门槛，但纯文本远程考核仍受物理拍屏等外部因素限制，因此产品定位明确为“AI 辅助筛查 + 企业主管 3 分钟人工终审拍板”。</li>
     <li><strong>实验规模说明</strong>：本文两次 <code>n=20</code> 对照实验均为原型期初步实证基线，尚需在后续试点中持续纳入更多真实人类开发者提交代码与复杂企业语料做大样本验证。</li>
-    <li><strong>三层记忆实现与演进边界</strong>：当前原型已在 SQLite 中真实落地<strong>情景版本时间线、写入冲突检测归并、跨模态异构关联图谱（补充 AST 静态分析之外的业务/事故依赖）、有序排障 SOP 沉淀及严格角色权限过滤</strong>；后续面向万级多仓库企业语料将平滑扩展为向量+图数据库混合检索引擎与 Git Webhook 自动增量同步。</li>
+    <li><strong>三层记忆实现与演进边界</strong>：当前原型已在 SQLite 中真实落地<strong>情景版本时间线、明确替代关系归档、关联图谱（补充 AST 静态分析之外的业务/事故依赖）、经过最新提交验证和主管审核的 SOP 沉淀及登录身份过滤</strong>；后续面向万级多仓库企业语料将平滑扩展为向量+图数据库混合检索引擎与 Git Webhook 自动增量同步。</li>
     <li><strong>存证与生态接口状态</strong>：当前生成本地确定性 SHA-256 指纹与标准存证 JSON 载荷并预留“人民链”开放接口，尚未执行正式链上交易；DeepSeek API 已通过 OpenAI 协议封装，可平滑切换至人民词元工厂网关。</li>
   </ol>
 </div>

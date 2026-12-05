@@ -25,6 +25,8 @@ from app.engine.memory_engine import (
     record_submission_memory_lifecycle,
 )
 from app.engine.sandbox import run_isolated_harness
+from app.engine.memory_learning import invalidate_session_knowledge
+from app.engine.training_workstations import build_workstations, evidence_package
 from app.engine.scoring import (
     compute_score_delta,
     compute_weighted_score,
@@ -207,6 +209,7 @@ def _serialize_session(bundle: Dict) -> Dict:
         "supervisor_decision": row["supervisor_decision"],
         "supervisor_note": row["supervisor_note"],
         "isolation_label": ISOLATION_LABEL,
+        "workstations": build_workstations(row["id"]),
     }
 
 
@@ -259,6 +262,14 @@ def start_session(req: StartSessionRequest, current_user: Dict = Depends(get_cur
 @router.get("/sessions/{session_id}")
 def get_session(session_id: str, current_user: Dict = Depends(get_current_user)) -> Dict:
     return _serialize_session(_load_session_and_task(session_id, current_user))
+
+
+@router.get("/sessions/{session_id}/evidence-package")
+def get_evidence_package(session_id: str, user: Dict = Depends(get_current_user)) -> Dict:
+    bundle = _load_session_and_task(session_id, user)
+    if user["role"] != "enterprise" and bundle["row"]["user_id"] != user["id"]:
+        raise HTTPException(status_code=403, detail="仅可导出本人的实训证据")
+    return evidence_package(session_id)
 
 
 @router.post("/sessions/{session_id}/chat")
@@ -580,6 +591,12 @@ def submit_code(session_id: str, req: SubmitCodeRequest, current_user: Dict = De
                 messages_json = ?,
                 latest_score = ?,
                 latest_report_json = ?,
+                supervisor_decision = 'pending',
+                supervisor_submission_id = '',
+                supervisor_note = '',
+                qa_questions_json = '[]',
+                qa_answers_json = '{}',
+                status = 'in_progress',
                 updated_at = ?
             WHERE id = ?
             """,
@@ -594,6 +611,8 @@ def submit_code(session_id: str, req: SubmitCodeRequest, current_user: Dict = De
                 session_id,
             ),
         )
+
+        invalidate_session_knowledge(conn, session_id)
 
     return _serialize_session(_load_session_and_task(session_id))
 
