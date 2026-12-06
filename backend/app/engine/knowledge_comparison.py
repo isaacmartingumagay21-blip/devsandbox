@@ -35,12 +35,28 @@ def contract_for(conn,session_id,lab_id,refs):
 def fingerprint(before,after,contract):
     return digest([normalized_code(before),normalized_code(after),contract])
 
+def code_symbols(code):
+    """Inspect Python modules separately; workspace exports also contain SQL/text."""
+    blocks=re.split(r'^#\s*-+\s*([^\n]+?)\s*-+\s*$',code or '',flags=re.M)
+    sections=[('candidate.py',blocks[0])]
+    sections.extend((blocks[i].strip(),blocks[i+1]) for i in range(1,len(blocks),2))
+    symbols=set()
+    for path,source in sections:
+        if not path.endswith('.py'):
+            continue
+        try:
+            tree=ast.parse(source)
+        except SyntaxError:
+            continue
+        symbols.update(n.name for n in ast.walk(tree) if isinstance(n,(ast.FunctionDef,ast.AsyncFunctionDef,ast.ClassDef)))
+    return symbols
+
 def comparison(conn,row,latest,before,after,refs):
     current=contract_for(conn,row['id'],row['lab_id'],refs)
     # An absent acceptance snapshot is not sufficient evidence for cross-session
     # equivalence. Same-submission retries remain idempotent independently.
     identity=fingerprint(before,after,current)
-    symbols={n.name for n in ast.walk(ast.parse(after)) if isinstance(n,(ast.FunctionDef,ast.AsyncFunctionDef,ast.ClassDef))}
+    symbols=code_symbols(after)
     candidates=[]
     for raw in conn.execute("SELECT c.*,t.lab_id,t.created_by FROM memory_case_studies c "
                             "JOIN sessions s ON s.id=c.session_id JOIN tasks t ON t.id=s.task_id "

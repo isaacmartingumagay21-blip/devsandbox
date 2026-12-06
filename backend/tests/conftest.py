@@ -3,10 +3,23 @@ import os
 import sys
 import tempfile
 from pathlib import Path
+import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 os.environ["DEVSANDBOX_DB_PATH"] = str(Path(tempfile.mkdtemp(prefix="devsandbox_tests_")) / "tests.db")
 os.environ["DEEPSEEK_API_KEY"] = ""
+
+
+@pytest.fixture(autouse=True)
+def isolated_test_database(tmp_path, monkeypatch):
+    """Each test owns its corpus; publications/policy revisions cannot leak."""
+    from app import config, database
+    path = tmp_path / 'isolated.db'
+    monkeypatch.setenv('DEVSANDBOX_DB_PATH', str(path))
+    monkeypatch.setenv('DEEPSEEK_API_KEY', '')
+    monkeypatch.setattr(config, 'DB_PATH', path)
+    monkeypatch.setattr(database, 'DB_PATH', path)
+    yield
 
 
 def complete_materials(client, session_id, headers):
@@ -25,3 +38,4 @@ def complete_materials(client, session_id, headers):
         result = client.post(url + "/targeted-qa/submit", headers=headers, json={"answers": answers})
         assert result.status_code == 200, result.text
     return client.get(url, headers=headers).json()
+

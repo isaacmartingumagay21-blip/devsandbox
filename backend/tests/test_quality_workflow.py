@@ -171,5 +171,14 @@ def test_every_builtin_complete_journey_and_publication(roles, lab_id):
     with db_session() as conn:
         case = conn.execute("SELECT code_symbol FROM memory_case_studies WHERE id=?", (published.json()["case_id"],)).fetchone()
     assert any(symbol in case[0] for symbol in lab["required_symbols"])
+    if lab_id == 'lab_concurrency_hotfix':
+        # A populated corpus may legitimately rank a newly verified SOP ahead
+        # of a seed. Verify relevant executable evidence, not a fixed seed ID.
+        from app.engine.memory_engine import query_layered_memory
+        recalled = query_layered_memory('多人抢券数量对不上，请给操作次序。')
+        assert recalled['route'] == 'procedural_sop'
+        assert recalled['citation_integrity']
+        assert any('BEGIN IMMEDIATE' in item['content'] for item in recalled['matched_items'])
     # A supervisor can inspect evidence but cannot impersonate its student author.
     assert client.post(url + "/submit", headers=teacher, json={"code": lab["reference_code"]}).status_code == 403
+
