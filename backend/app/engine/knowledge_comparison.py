@@ -3,6 +3,9 @@ import ast
 import hashlib
 import json
 import re
+from app.data.knowledge_cases import KNOWLEDGE_CASES
+
+REVIEWABLE_STATUSES = ('published', 'needs_review', 'reference')
 
 def digest(value):
     return hashlib.sha256(json.dumps(value,sort_keys=True,ensure_ascii=False).encode()).hexdigest()
@@ -35,12 +38,11 @@ def contract_for(conn,session_id,lab_id,refs):
 def fingerprint(before,after,contract):
     return digest([normalized_code(before),normalized_code(after),contract])
 
-def code_symbols(code):
+def python_trees(code):
     """Inspect Python modules separately; workspace exports also contain SQL/text."""
     blocks=re.split(r'^#\s*-+\s*([^\n]+?)\s*-+\s*$',code or '',flags=re.M)
     sections=[('candidate.py',blocks[0])]
     sections.extend((blocks[i].strip(),blocks[i+1]) for i in range(1,len(blocks),2))
-    symbols=set()
     for path,source in sections:
         if not path.endswith('.py'):
             continue
@@ -48,8 +50,55 @@ def code_symbols(code):
             tree=ast.parse(source)
         except SyntaxError:
             continue
-        symbols.update(n.name for n in ast.walk(tree) if isinstance(n,(ast.FunctionDef,ast.AsyncFunctionDef,ast.ClassDef)))
-    return symbols
+        yield tree
+
+
+def code_symbols(code):
+    return {n.name for tree in python_trees(code) for n in ast.walk(tree)
+            if isinstance(n,(ast.FunctionDef,ast.AsyncFunctionDef,ast.ClassDef))}
+
+
+def baseline_candidates(conn, current, after):
+    """Match an explicit scenario family and interface, never a generic symbol alone.
+
+    Reference seeds have no fabricated session/approval. They can prompt a scoped
+    human decision but cannot supply equivalent independently verified evidence.
+    """
+    context=json.dumps({k:current[k] for k in ('goal','requirements','interfaces')},ensure_ascii=False).lower()
+    trees=list(python_trees(after))
+    for case in KNOWLEDGE_CASES:
+        profile=case.get('comparison_profile')
+        if not profile or not any(term in context for term in profile['context_terms']):
+            continue
+        if not ('配送' in context or 'shipping_cents' in context):
+            continue
+        functions=[n for tree in trees for n in ast.walk(tree) if isinstance(n,ast.FunctionDef)
+                   and n.name==profile['function']
+                   and [arg.arg for arg in n.args.posonlyargs+n.args.args+n.args.kwonlyargs]==profile['parameters']
+                   and n.args.vararg is None and n.args.kwarg is None]
+        # A public wrapper may delegate the V2 result to another Python module.
+        # Require the contract field in the submitted workspace, not necessarily
+        # in the wrapper's own body. Acceptance still verifies actual behaviour.
+        if not functions or not any(isinstance(n,ast.Constant) and n.value=='shipping_cents'
+                                    for tree in trees for n in ast.walk(tree)):
+            continue
+        stored=conn.execute("SELECT d.* FROM decision_evolutions d JOIN procedural_sops p ON p.id=d.linked_sop_id "
+                            "WHERE d.id=? AND p.status='active' AND d.access_role='all'",(case['id'],)).fetchone()
+        if not stored:
+            continue
+        yield {'case_id':stored['id'],'title':stored['title'],'status':'reference',
+               'origin':'scenario_baseline','reference_only':True,'baseline_version':case['baseline_version'],
+               'same_verified_change':False,
+               'differences':['V1只结算商品和优惠，不收配送费；V2新增配送规则及shipping_cents字段',
+                              'V1在原需求下适用，不能将本次需求变更解释为V1原本错误',
+                              'V1是预置教学基线，不是一次已签批的实习生交付；验收范围与本次任务分别记录'],
+               'old_norm_refs':profile['norm_refs'],'new_norm_refs':current['norm_refs'],
+               'old_requirements':profile['requirements'],'new_requirements':current['requirements'],
+               'old_goal':profile['goal'],'new_goal':current['goal'],
+               'old_interfaces':profile['interfaces'],'new_interfaces':current['interfaces'],
+               'old_harness_hash':profile['harness_hash'],'new_harness_hash':current['harness_hash'],
+               'prior_implementation':stored['replacement_code'][:6000],
+               'scope_note':'仅在本次V2任务范围内记录并存或替代关系；预置V1及其原需求适用范围始终保留。'}
 
 def comparison(conn,row,latest,before,after,refs):
     current=contract_for(conn,row['id'],row['lab_id'],refs)
@@ -81,8 +130,9 @@ def comparison(conn,row,latest,before,after,refs):
                            'old_interfaces':old['interfaces'],'new_interfaces':current['interfaces'],
                            'old_harness_hash':old['harness_hash'],'new_harness_hash':current['harness_hash'],
                            'prior_implementation':c['replacement_code'][:6000]})
+    candidates.extend(baseline_candidates(conn,current,after))
     exact=[c for c in candidates if c['same_verified_change'] and c['status']=='published']
-    conflicting=[c for c in candidates if not c['same_verified_change'] and c['status'] in ('published','needs_review')]
+    conflicting=[c for c in candidates if not c['same_verified_change'] and c['status'] in REVIEWABLE_STATUSES]
     linked=conn.execute('SELECT case_id FROM memory_case_evidence WHERE submission_id=?',(latest['id'],)).fetchone()
     own=conn.execute('SELECT id,status FROM memory_case_studies WHERE id=?',(f"case_{latest['id']}",)).fetchone()
     duplicate=exact[0]['case_id'] if exact else linked['case_id'] if linked else own['id'] if own else None
@@ -90,7 +140,7 @@ def comparison(conn,row,latest,before,after,refs):
             'canonical_case_id':duplicate,'equivalent_case_ids':[c['case_id'] for c in exact],
             'requires_decision':bool(conflicting and not duplicate), 'candidates':candidates[:12],
             'fingerprint':digest([identity,candidates]),'contract':current,'proposed_implementation':after[:6000],
-            'scope_note':'只比较同一企业、同一项目接口及其已保存验收约定；AST相同仅用于保守去重，不证明任意程序语义等价。'}
+            'scope_note':'会话成果限同一企业、同一项目接口及已保存验收约定；预置V1只按明确业务情景与接口匹配，历史基线保留。AST相同仅用于保守去重，不证明任意程序语义等价。'}
 
 def validate_decision(proposal,decision):
     choice=(decision or {}).get('action','auto')
@@ -102,7 +152,7 @@ def validate_decision(proposal,decision):
     if proposal['requires_decision']:
         if len(proposal['candidates'])>=12:
             raise PermissionError('相关经验过多，请先整理候选范围后再进行取舍。')
-        required={c['case_id'] for c in proposal['candidates'] if not c['same_verified_change'] and c['status'] in ('published','needs_review')}
+        required={c['case_id'] for c in proposal['candidates'] if not c['same_verified_change'] and c['status'] in REVIEWABLE_STATUSES}
         if (decision or {}).get('comparison_fingerprint')!=proposal['fingerprint']:
             raise PermissionError('比较依据已变化或缺少预检指纹，请重新比较后再发布。')
         if choice not in ('coexist','supersede') or set(targets)!=required or len(reason)<10:

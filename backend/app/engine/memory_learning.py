@@ -201,6 +201,8 @@ def publish_verified_case(session_id: str, decision=None) -> Dict[str, Any]:
             "checks": checks, "review_note": _clean(row["supervisor_note"]),
             "old_failure_observed":old_failure_observed,"harness_hash":plan['contract']['harness_hash'],
             "limitation": "仅证明本项目验收脚本通过；其他项目需重新验证。",
+            "baseline_references": [c['case_id'] for c in plan['candidates'] if c.get('reference_only')],
+            "baseline_decision": choice if any(c.get('reference_only') for c in plan['candidates']) else None,
         }
         if not prior:
             conn.execute("INSERT INTO memory_case_studies "
@@ -229,8 +231,18 @@ def publish_verified_case(session_id: str, decision=None) -> Dict[str, Any]:
                          (f"learn_{latest['id']}_{index}", source, stype, relation, target, ttype, case_id, now))
         conn.execute("UPDATE memory_episodes SET consolidated_to=? WHERE session_id=? AND event_type='verified_fix'", (case_id, session_id))
         _source(conn,case_id,session_id,latest,validation_snapshot)
-        if choice['action']=='supersede':
-            for replaced in choice['target_case_ids']:invalidate_case_knowledge(conn,replaced,'superseded')
+        references={c['case_id'] for c in plan['candidates'] if c.get('reference_only')}
+        for target in choice['target_case_ids']:
+            if target in references:
+                # A requirement-specific V2 evolution never erases the original
+                # V1 contract or invents a globally revoked student approval.
+                relation='在本任务范围演进替代（V1历史保留）' if choice['action']=='supersede' else '按不同版本需求保留并存'
+                conn.execute("INSERT OR IGNORE INTO memory_relations "
+                             "(id,source_entity,source_type,relation,target_entity,target_type,source_ref,access_role,created_at) "
+                             "VALUES (?,?,?,?,?,?,?,'all',?)",
+                             (f"evolution_{latest['id']}_{target}",case_id,'case',relation,target,'decision',case_id,now))
+            elif choice['action']=='supersede':
+                invalidate_case_knowledge(conn,target,'superseded')
         _record_decision(conn,case_id,latest,plan,choice)
         return _result(conn,case_id,plan,choice)
 

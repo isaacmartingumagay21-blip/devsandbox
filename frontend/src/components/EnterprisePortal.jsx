@@ -425,7 +425,7 @@ export default function EnterprisePortal({
       const decision = publicationPreview.requires_decision ? {
         action: publicationAction,
         reason: publicationReason.trim(),
-        target_case_ids: publicationPreview.candidates.filter(c => !c.same_verified_change && ["published", "needs_review"].includes(c.status)).map(c => c.case_id),
+        target_case_ids: publicationPreview.candidates.filter(c => !c.same_verified_change && ["published", "needs_review", "reference"].includes(c.status)).map(c => c.case_id),
         comparison_fingerprint: publicationPreview.fingerprint,
       } : { action: "auto" };
       const sop = await api.consolidateSessionSop(selectedSessionId, decision);
@@ -1412,9 +1412,10 @@ export default function EnterprisePortal({
                     <p>{publicationPreview.recommendation === "merge_evidence" ? "已有相同业务约定、规范版本、验收脚本与代码结构的经验。此次只合并验证来源，保留一份经验与 SOP。" : publicationPreview.requires_decision ? "发现相关但不同的经验，不能自动判定谁更适用。请比较下列依据后明确取舍。" : "当前范围没有需要取舍的不同经验；发布结论仅适用于本任务已验证的范围。"}</p>
                     <p>{publicationPreview.scope_note}</p>
                     <p>{publicationPreview.old_failure_observed ? "本次存在旧版失败、新版通过的实测记录。" : "本会话没有旧版失败实测，初始代码仅供对照；不能将其描述为已证实的错误经验。"}</p>
-                    {publicationPreview.candidates.map(c => <details key={c.case_id} className="rounded border bg-white p-3" open={!c.same_verified_change && ["published", "needs_review"].includes(c.status)}>
-                      <summary className="cursor-pointer font-medium">{c.title} · {c.same_verified_change ? "相同变更" : "存在差异"} · {c.status}</summary>
+                    {publicationPreview.candidates.map(c => <details key={c.case_id} className="rounded border bg-white p-3" open={!c.same_verified_change && ["published", "needs_review", "reference"].includes(c.status)}>
+                      <summary className="cursor-pointer font-medium">{c.title} · {c.same_verified_change ? "相同变更" : "存在差异"} · {c.reference_only ? "预置V1教学基线" : c.status}</summary>
                       <p className="font-mono">{c.case_id}</p>
+                      {c.reference_only && <p className="font-medium text-blue-800">{c.scope_note}</p>}
                       <p>{c.differences.join("；") || "业务约定、规范版本、验收脚本及新旧代码结构一致。"}</p>
                       <p>原规范：{c.old_norm_refs.join("、") || "未绑定规范"}；本次规范：{c.new_norm_refs.join("、") || "未绑定规范"}</p>
                       <div className="grid gap-3 md:grid-cols-2">
@@ -1426,7 +1427,7 @@ export default function EnterprisePortal({
                       <select aria-label="经验取舍" value={publicationAction} onChange={e => setPublicationAction(e.target.value)} className="w-full rounded border p-2">
                         <option value="">请选择取舍结论</option>
                         <option value="coexist">保留并存：适用情景不同，或没有充分依据替代</option>
-                        <option value="supersede">替代上述不同经验：旧经验退出当前检索</option>
+                        <option value="supersede">{publicationPreview.candidates.some(c => c.reference_only) ? "按本任务新约定演进替代：V1历史基线保留，其他旧会话经验退出复用" : "替代上述不同经验：旧经验退出当前检索"}</option>
                       </select>
                       <textarea aria-label="取舍理由" value={publicationReason} onChange={e => setPublicationReason(e.target.value)} placeholder="至少10字，说明适用条件、验证依据，以及为何并存或替代。" className="w-full rounded border p-2" rows={3} maxLength={3000} />
                     </div>}
@@ -1456,7 +1457,7 @@ export default function EnterprisePortal({
                   提交与终审保存为原始事件；最新提交验证通过且主管批准后，可发布经过脱敏的修复案例、关系链与操作 SOP。新提交或撤销批准会停止复用旧经验。
                 </p>
                 <p className="mt-2 text-xs leading-relaxed text-neutral-600">
-                  另含 {memoryOverview.pipeline_funnel?.teaching_cases_count || 0} 条公开资料教学案例，配有来源、代码与验证场景。预置案例会在数据库重建后重新加载；实际提交和主管签批仍需持久数据库保存。
+                  另含 {memoryOverview.pipeline_funnel?.teaching_cases_count || 0} 条公开资料教学案例、{memoryOverview.pipeline_funnel?.baseline_cases_count || 0} 条原始需求基线，配有来源、代码与验证场景。预置案例会在数据库重建后重新加载；实际提交和主管签批仍需持久数据库保存。
                 </p>
               </div>
               <span className="rounded-md border border-neutral-200 bg-neutral-50 px-3 py-1 text-xs text-neutral-700 tabular-nums">
@@ -1530,7 +1531,7 @@ export default function EnterprisePortal({
           <div className="space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <h3 className="text-[15px] font-semibold text-neutral-900">
-                团队方案弃用演进与衍生 SOP 时间线（改前旧写法 → 为什么舍弃 → 改用新代码）
+                团队知识与版本演进（业务约定 → 变更依据 → 实现与 SOP）
               </h3>
               <span className="text-xs text-neutral-600">同一经验的三层演化视图</span>
             </div>
@@ -1540,6 +1541,7 @@ export default function EnterprisePortal({
               <select aria-label="案例来源" value={knowledgeOrigin} onChange={(e) => setKnowledgeOrigin(e.target.value)} className="rounded-lg border border-neutral-300 bg-white px-3 py-2 text-sm">
                 <option value="all">全部来源</option>
                 <option value="public_reference_teaching">公开资料教学案例</option>
+                <option value="scenario_baseline">原始需求基线（V1）</option>
                 <option value="approved_session">已审核会话成果</option>
                 <option value="demo_seed">原有预置示例</option>
               </select>
@@ -1556,7 +1558,7 @@ export default function EnterprisePortal({
                       <span className="rounded bg-neutral-900 px-2.5 py-0.5 font-mono text-xs font-medium text-white">
                         {d.norm_citation}
                       </span>
-                      <span className="text-xs text-neutral-600">{d.origin === "approved_session" ? "会话成果 · 已审核发布" : d.origin === "public_reference_teaching" ? "公开资料 · 教学改编" : "预置示例经验"}</span>
+                      <span className="text-xs text-neutral-600">{d.origin === "approved_session" ? "会话成果 · 已审核发布" : d.origin === "scenario_baseline" ? "固定V1基线 · 原创教学情景" : d.origin === "public_reference_teaching" ? "公开资料 · 教学改编" : "预置示例经验"}</span>
                       {d.superseded_norm && (
                         <span className="rounded border border-neutral-200 bg-neutral-50 px-2.5 py-0.5 text-xs text-neutral-700">
                           替代 <span className="font-mono font-medium">{d.superseded_norm}</span>
@@ -1568,7 +1570,7 @@ export default function EnterprisePortal({
                       <h4 className="text-[15px] font-semibold text-neutral-900">{d.title}</h4>
                     </div>
                     <div className="flex items-center gap-2 text-xs tabular-nums text-neutral-600">
-                      <span>{d.origin === "public_reference_teaching" ? "展开业务情景、来源和代码" : d.origin === "approved_session" ? `有效验证来源 ${d.support_count} 条 · 旧版失败实测 ${d.old_failure_source_count} 条` : `关联事件 ${d.source_episode_count} 次`}</span>
+                      <span>{["public_reference_teaching", "scenario_baseline"].includes(d.origin) ? "展开业务情景、来源和代码" : d.origin === "approved_session" ? `有效验证来源 ${d.support_count} 条 · 旧版失败实测 ${d.old_failure_source_count} 条` : `关联事件 ${d.source_episode_count} 次`}</span>
                       <span>·</span>
                       <span className="font-medium text-emerald-700">
                         已帮 {d.helped_intern_count} 人次避坑
@@ -1576,18 +1578,24 @@ export default function EnterprisePortal({
                     </div>
                   </summary>
 
-                  {d.origin === "public_reference_teaching" && <div className="space-y-2 rounded-lg border border-blue-100 bg-blue-50/40 p-3 text-xs leading-6 text-neutral-700">
+                  {["public_reference_teaching", "scenario_baseline"].includes(d.origin) && <div className="space-y-2 rounded-lg border border-blue-100 bg-blue-50/40 p-3 text-xs leading-6 text-neutral-700">
                     <p><strong>本案例业务约定：</strong>{d.business_rule}</p>
                     <p><strong>适用边界：</strong>{d.applicability}</p>
                     <p>{d.validation_scope}</p>
+                    {d.historical_baseline && <p className="font-medium text-blue-800">{d.comparison_scope}</p>}
                     <p><strong>验证场景：</strong>{(d.validation_examples || []).join("；")}</p>
                     {(d.sources || []).map((source) => <p key={source.url}><a href={source.url} target="_blank" rel="noreferrer" className="text-blue-700 underline">{source.title}</a>：{source.principle}</p>)}
                     <p>情景、工单数字和教学代码由本项目编写；参考资料提供工程原理，不代表真实企业事故或强制考核要求。</p>
                   </div>}
 
                   <div className="rounded-lg border border-neutral-200 bg-neutral-50 px-3.5 py-2.5 text-[13px] leading-relaxed text-neutral-800">
-                    <strong className="text-neutral-900">{d.origin === "approved_session" ? "本次变更依据：" : "为什么被舍弃："}</strong>
+                    <strong className="text-neutral-900">{d.origin === "scenario_baseline" ? "V1适用依据与V2差异：" : d.origin === "approved_session" ? "本次变更依据：" : "为什么被舍弃："}</strong>
                     {d.why_abandoned}
+                    {(d.baseline_references || []).length > 0 && <div className="mt-2 rounded border border-blue-100 bg-blue-50 p-2 text-xs leading-6">
+                      <strong>原始基线 → 本次版本：</strong>
+                      {d.baseline_references.map(ref => <p key={ref.case_id}>{ref.title}（{ref.version}）→ 本次已审核实现</p>)}
+                      <p>{d.baseline_decision?.action === "supersede" ? "按本任务新约定演进替代，V1历史保留。" : "按不同版本需求保留并存。"}{d.baseline_decision?.reason}</p>
+                    </div>}
                     {d.publication_decision && <p className="mt-2"><strong>发布取舍：</strong>{({merge_evidence: "合并验证来源", coexist: "保留并存", supersede: "替代旧经验", new_case: "发布新案例", reactivate: "恢复有效来源"})[d.publication_decision.action] || d.publication_decision.action}；{d.publication_decision.reason}</p>}
                     {(d.publication_history || []).length > 1 && <details className="mt-2"><summary className="cursor-pointer">查看历史取舍记录</summary>{d.publication_history.map((h, i) => <p key={i}>{h.created_at} · {({merge_evidence: "合并验证来源", coexist: "保留并存", supersede: "替代旧经验", new_case: "发布新案例", reactivate: "恢复有效来源"})[h.decision.action] || h.decision.action}：{h.decision.reason}</p>)}</details>}
                     <div className="mt-1.5 text-xs text-neutral-600">
@@ -1596,24 +1604,26 @@ export default function EnterprisePortal({
                     </div>
                   </div>
 
-                  <div className="grid grid-cols-1 gap-3.5 md:grid-cols-2">
-                    <div className="space-y-1.5">
+                  <div className={`grid grid-cols-1 gap-3.5 ${d.historical_baseline ? "" : "md:grid-cols-2"}`}>
+                    {!d.historical_baseline && <div className="space-y-1.5">
                       <div className="text-xs font-medium text-red-700">
                         旧实现 / 修复前代码
                       </div>
                       <pre className="overflow-x-auto rounded-lg border border-red-200 bg-red-50/40 p-3 font-mono text-xs leading-relaxed text-neutral-800">
                         {d.deprecated_code}
                       </pre>
-                    </div>
+                    </div>}
                     <div className="space-y-1.5">
                       <div className="text-xs font-medium text-emerald-700">
-                        {d.origin === "public_reference_teaching" ? "改进教学实现（复用前需重新验证）" : "已验证实现（复用时需重新验证）"}
+                        {d.historical_baseline ? "V1正确实现（仅适用原始四字段契约）" : d.origin === "public_reference_teaching" ? "改进教学实现（复用前需重新验证）" : "已验证实现（复用时需重新验证）"}
                       </div>
                       <pre className="overflow-x-auto rounded-lg border border-emerald-200 bg-emerald-50/40 p-3 font-mono text-xs leading-relaxed text-neutral-900">
                         {d.replacement_code}
                       </pre>
                     </div>
                   </div>
+
+                  {d.validation_code && <details className="rounded-lg border border-neutral-200 p-3 text-xs"><summary className="cursor-pointer font-medium">V1验收用例（与V2分开保存）</summary><pre className="mt-2 overflow-x-auto whitespace-pre-wrap font-mono leading-6">{d.validation_code}</pre></details>}
 
                   {(d.discussion_questions || []).length > 0 && <div className="rounded-lg bg-neutral-50 p-3 text-xs leading-6"><strong>理解讨论：</strong>{d.discussion_questions.map((question, index) => <p key={index}>{index + 1}. {question}</p>)}</div>}
 
@@ -1648,7 +1658,9 @@ export default function EnterprisePortal({
               <div className="max-h-[460px] space-y-2.5 overflow-y-auto pr-1">
                 {(memoryOverview.recent_episodes || []).map((ep) => {
                   const typeLabel =
-                    ep.event_type === "teaching_case"
+                    ep.event_type === "scenario_baseline"
+                      ? "V1原始需求基线（教学预置）"
+                      : ep.event_type === "teaching_case"
                       ? "教学情景（非真实事故）"
                       : ep.event_type === "verified_fix"
                       ? "压测修复通过"

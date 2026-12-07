@@ -19,7 +19,8 @@ def build_memory_corpus(role: str = "intern") -> List[Dict[str, Any]]:
                     body = row["content"]
                     code = row["code"]
                 elif kind == "decision":
-                    body = f"弃用原因：{row['why_abandoned']}\n现行替代写法：\n{row['replacement_code']}"
+                    from app.data.knowledge_cases import decision_content
+                    body = decision_content(row)
                     code = row["norm_citation"]
                 elif kind == "sop":
                     body = "\n".join(json.loads(row["steps_json"]))

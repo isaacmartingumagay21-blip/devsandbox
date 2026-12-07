@@ -16,7 +16,7 @@ from app.database import db_session, new_id, utc_now_iso
 from app.engine.sanitizer import sanitize_text
 from app.engine.memory_evidence import attach_source_evidence
 from app.engine.query_expansion import expand_query, infer_intent, unsupported_subject
-from app.data.knowledge_cases import CASE_BY_ID, teaching_metadata
+from app.data.knowledge_cases import CASE_BY_ID, teaching_metadata, decision_content
 
 TOPIC_LABELS: Dict[str, str] = {
     "concurrency_stock": "高并发原子事务与锁控制",
@@ -364,7 +364,7 @@ def query_layered_memory(
                         "deprecated_code": d["deprecated_code"],
                         "replacement_code": d["replacement_code"],
                         "title": d["title"],
-                        "content": f"弃用原因：{d['why_abandoned']}\n现行替代写法：\n{d['replacement_code']}",
+                        "content": decision_content(d),
                         "citation": cite,
                     }
                 )
@@ -564,9 +564,9 @@ def query_layered_memory(
             cite = f"[{d['norm_citation']} · 依据 {d['incident_ref']}]"
             citations.append(cite)
             matched_items.insert(0, {
-                'source_id': f"decision:{d['id']}", 'layer': '公开资料教学案例（非考核规范）',
+                'source_id': f"decision:{d['id']}", 'layer': 'V1原始需求基线（非V2考核规范）' if case['origin']=='scenario_baseline' else '公开资料教学案例（非考核规范）',
                 'code': d['norm_citation'], 'version': 'v1.0', 'status': 'teaching',
-                'title': d['title'], 'content': f"弃用原因：{d['why_abandoned']}\n现行替代写法：\n{d['replacement_code']}",
+                'title': d['title'], 'content': decision_content(d),
                 'citation': cite, **teaching_metadata(case),
             })
 
@@ -1037,6 +1037,11 @@ def get_memory_overview(role: str = "enterprise") -> Dict[str, Any]:
         from app.engine.memory_learning import support_summary
         for c in learned:
             c.update(support_summary(conn,c['id']))
+            validation=json.loads(c['validation_json'])
+            c['baseline_references']=[{'case_id':ref, 'title':CASE_BY_ID[ref]['title'],
+                                      'version':CASE_BY_ID[ref]['baseline_version']}
+                                     for ref in validation.get('baseline_references',[]) if ref in CASE_BY_ID]
+            c['baseline_decision']=validation.get('baseline_decision')
             decision=conn.execute('SELECT decision_json FROM memory_case_comparisons WHERE case_id=?',(c['id'],)).fetchone()
             c['publication_decision']=json.loads(decision[0]) if decision else None
             c['publication_history']=[{'decision':json.loads(r['decision_json']),'created_at':r['created_at']} for r in conn.execute(
@@ -1081,6 +1086,7 @@ def get_memory_overview(role: str = "enterprise") -> Dict[str, Any]:
         "helped_interns_total": sum(int(d.get("helped_intern_count", 0)) for d in decisions),
         "external_api_calls": 0,
         "teaching_cases_count": sum(d["origin"] == "public_reference_teaching" for d in decisions),
+        "baseline_cases_count": sum(d["origin"] == "scenario_baseline" for d in decisions),
     }
 
     return {

@@ -6,8 +6,9 @@ Keep stable IDs: startup inserts missing seeds without replacing user knowledge.
 """
 import ast
 from textwrap import dedent
+from app.data.knowledge_baselines import GROUPBUY_V1_BASELINE
 
-CATALOG_VERSION = "2026-12-05.1"
+CATALOG_VERSION = "2026-12-07.1"
 
 
 def _case(key, title, domain, keywords, scenario, rule, why, scope, source_title,
@@ -450,16 +451,30 @@ KNOWLEDGE_CASES = [
           ["为什么输入很短时测试通过不代表规则可安全上线？", "规则变更时除正确率外还要验收什么？"]),
 ]
 
+KNOWLEDGE_CASES.append(GROUPBUY_V1_BASELINE)
 CASE_BY_ID = {item["id"]: item for item in KNOWLEDGE_CASES}
+
+
+def decision_content(record):
+    """Keep historical baselines distinct from current replacement instructions."""
+    case = CASE_BY_ID.get(record["id"], {})
+    if case.get("origin") == "scenario_baseline":
+        return f"V1原需求与版本边界：{record['why_abandoned']}\nV1基线实现（非V2现行标准）：\n{record['replacement_code']}"
+    return f"弃用原因：{record['why_abandoned']}\n现行替代写法：\n{record['replacement_code']}"
 
 
 def teaching_metadata(case):
     """Public metadata contains examples, never credentials or learner records."""
-    return {"origin": case["origin"], "catalog_version": CATALOG_VERSION,
+    result = {"origin": case["origin"], "catalog_version": CATALOG_VERSION,
             "scenario": case["scenario"], "business_rule": case["rule"],
             "applicability": case["scope"], "sources": case["sources"],
             "validation_examples": case["examples"], "discussion_questions": case["questions"],
             "validation_scope": "项目自编教学代码通过仓库回归用例；未声称真实生产验证或主管签批。"}
+    if case["origin"] == "scenario_baseline":
+        result.update(baseline_version=case["baseline_version"], historical_baseline=True,
+                      validation_code=case["validation_code"],
+                      comparison_scope="匹配社区团购业务、build_quote的两个金额参数及V2配送约定时，作为发布前比较候选；V1历史始终保留。")
+    return result
 
 
 def seed_knowledge_cases(conn, now):
@@ -468,16 +483,21 @@ def seed_knowledge_cases(conn, now):
     for case in KNOWLEDGE_CASES:
         key = case["topic"]
         episode_id, sop_id, ref = f"ep_{key}", f"sop_{key}", f"TEACH:{key}@v1.0"
-        why = case["scenario"] + "\n弃用原因：" + case["why"] + "\n适用边界：" + case["scope"]
+        baseline = case["origin"] == "scenario_baseline"
+        if baseline:
+            ref = "BASELINE:groupbuy_quote@v1.0"
+        why = case["scenario"] + ("\n版本演进依据：" if baseline else "\n弃用原因：") + case["why"] + "\n适用边界：" + case["scope"]
         steps = ["1. 确认本工单业务约定：" + case["rule"],
-                 "2. 对照旧写法定位原因：" + case["why"],
+                 ("2. 核对V1到V2的需求差异：" if baseline else "2. 对照旧写法定位原因：") + case["why"],
                  "3. 对照示例实现，逐步解释关键判断与计算，不直接替代本人交付。",
                  "4. 运行本案例验证场景：" + "；".join(case["examples"]),
                  "5. 复用前核对适用边界并重新验证：" + case["scope"]]
         conn.execute("INSERT OR IGNORE INTO memory_episodes "
                      "(id,event_type,topic,actor,rule_code,incident_ref,why_abandoned,bad_code_snippet,good_code_snippet,consolidated_to,access_role,created_at) "
-                     "VALUES (?,'teaching_case',?,'公开资料教学改编',?,?,?,?,?,?,'all',?)",
-                     (episode_id,key,ref,episode_id,why,case["before"],case["after"],case["id"],now))
+                     "VALUES (?,?,?,?,?,?,?,?,?,?,'all',?)",
+                     (episode_id,"scenario_baseline" if baseline else "teaching_case",key,
+                      "原创工单V1教学基线" if baseline else "公开资料教学改编",
+                      ref,episode_id,why,case["before"],case["after"],case["id"],now))
         conn.execute("INSERT OR IGNORE INTO procedural_sops (id,title,domain,steps_json,source_refs_json,access_role,created_at) "
                      "VALUES (?,?,?,?,?,'all',?)", (sop_id,case["title"]+" · 教学SOP",case["domain"],json.dumps(steps,ensure_ascii=False),
                      json.dumps([episode_id]+[s["url"] for s in case["sources"]]),now))
