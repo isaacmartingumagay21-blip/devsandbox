@@ -47,6 +47,6 @@ export function stageDraftKey(sessionId, stageName) {
 export function resolveStageDraft(drafts, sessionId, stageName, savedContent) {
   const key = stageDraftKey(sessionId, stageName);
   if (drafts.has(key)) return drafts.get(key);
-  return savedContent || getStageWritingGuide(stageName).outline;
+  return savedContent || "";
 }
 

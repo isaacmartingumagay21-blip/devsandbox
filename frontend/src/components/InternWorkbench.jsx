@@ -1109,15 +1109,10 @@ export default function InternWorkbench({
                     占总分权重 {currentStageWeight}%
                   </span>
                 </div>
-                <button
-                  type="button"
-                  onClick={() =>
-                    updateDeliverableDraft(writingGuide.outline)
-                  }
-                  className="rounded-lg border border-neutral-200 bg-neutral-50 px-2.5 py-1 text-xs font-medium text-neutral-700 transition-colors hover:bg-neutral-100"
-                >
-                  恢复本阶段提纲
-                </button>
+                <details className="rounded-lg border border-neutral-200 bg-neutral-50 px-2.5 py-1 text-xs text-neutral-700">
+                  <summary className="cursor-pointer">查看填写提纲</summary>
+                  <pre className="mt-2 whitespace-pre-wrap font-sans leading-6">{writingGuide.outline}</pre>
+                </details>
               </div>
 
               <p className="mt-2 text-xs leading-relaxed text-neutral-600">
@@ -1128,8 +1123,8 @@ export default function InternWorkbench({
                 rows={14}
                 value={deliverableText}
                 onChange={(e) => updateDeliverableDraft(e.target.value)}
-                placeholder={writingGuide.placeholder}
-                className="mt-3 w-full rounded-lg border border-neutral-300 bg-neutral-50/40 p-3.5 text-xs leading-relaxed text-neutral-900 focus:border-neutral-900 focus:bg-white focus:outline-none"
+                placeholder={writingGuide.outline}
+                className="mt-3 w-full rounded-lg border border-neutral-300 bg-neutral-50/40 p-3.5 text-xs leading-relaxed text-neutral-900 placeholder:text-neutral-400 focus:placeholder:text-transparent focus:border-neutral-900 focus:bg-white focus:outline-none"
               />
 
               <div className="mt-3 flex flex-wrap items-center justify-between gap-2">

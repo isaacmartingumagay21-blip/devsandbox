@@ -35,5 +35,6 @@ test("新模板不会覆盖已提交报告，阶段草稿不串到其他任务",
   drafts.set(stageDraftKey("session-a", design), getStageWritingGuide(design).outline);
   assert.equal(resolveStageDraft(drafts, "session-a", requirement, submitted), "尚未提交的新草稿");
   assert.equal(resolveStageDraft(drafts, "session-a", design), getStageWritingGuide(design).outline);
+  assert.equal(resolveStageDraft(drafts, "fresh-session", design), "");
 });
 
