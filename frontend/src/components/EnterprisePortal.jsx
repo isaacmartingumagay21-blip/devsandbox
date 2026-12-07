@@ -734,7 +734,19 @@ export default function EnterprisePortal({
                   <div className="space-y-4 lg:col-span-6">
                     <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
                       <div>
-                        <label className="text-xs font-semibold text-neutral-800">选择课题</label>
+                        <div className="flex items-center justify-between gap-2">
+                          <label className="text-xs font-semibold text-neutral-800">选择课题</label>
+                          {selectedLab?.is_custom && (
+                            <button
+                              type="button"
+                              onClick={handleArchiveSelectedLab}
+                              disabled={archivingLab}
+                              className="text-xs font-medium text-neutral-500 transition-colors hover:text-neutral-900 disabled:opacity-60"
+                            >
+                              {archivingLab ? "隐藏中..." : "隐藏此课题"}
+                            </button>
+                          )}
+                        </div>
                         <select
                           value={selectedLabId}
                           onChange={(e) => setSelectedLabId(e.target.value)}
@@ -746,57 +758,6 @@ export default function EnterprisePortal({
                             </option>
                           ))}
                         </select>
-                        {selectedLab && (
-                          <div className="mt-2 space-y-1.5 rounded-lg border border-neutral-200 bg-neutral-50 p-3 text-xs text-neutral-700">
-                            <div className="flex flex-wrap items-center justify-between gap-2">
-                              <span className="inline-flex items-center gap-1.5 font-semibold text-neutral-900">
-                                <FileCode className="h-3.5 w-3.5 text-neutral-600" strokeWidth={1.6} />
-                                当前绑定课题契约核对
-                              </span>
-                              {selectedLab.is_custom && (
-                                <button
-                                  type="button"
-                                  onClick={handleArchiveSelectedLab}
-                                  disabled={archivingLab}
-                                  className="rounded border border-neutral-300 bg-white px-2 py-0.5 text-xs font-medium text-neutral-700 hover:bg-neutral-100 disabled:opacity-60"
-                                >
-                                  {archivingLab ? "归档中..." : "隐藏/归档此自定义课题"}
-                                </button>
-                              )}
-                            </div>
-                            <div className="text-neutral-700">
-                              <span className="font-medium text-neutral-900">{selectedLab.title}</span>
-                              {selectedLab.entry_file && (
-                                <span className="ml-2 font-mono text-neutral-600">
-                                  入口：{selectedLab.entry_file}
-                                </span>
-                              )}
-                            </div>
-                            {(selectedLab.interface_signatures?.length > 0 || selectedLab.required_symbols?.length > 0) && (
-                              <div className="flex flex-wrap items-center gap-1.5">
-                                <span className="text-neutral-500">绑定接口：</span>
-                                {(selectedLab.interface_signatures?.length
-                                  ? selectedLab.interface_signatures
-                                  : selectedLab.required_symbols
-                                ).map((sig) => (
-                                  <code
-                                    key={sig}
-                                    className="rounded border border-neutral-200 bg-white px-1.5 py-0.5 font-mono text-neutral-900"
-                                  >
-                                    {sig}
-                                  </code>
-                                ))}
-                              </div>
-                            )}
-                            <p className="text-neutral-600 leading-relaxed">
-                              {(selectedLab.contract_notes || selectedLab.brief || "").slice(0, 120)}
-                              {(selectedLab.contract_notes || selectedLab.brief || "").length > 120 ? "…" : ""}
-                            </p>
-                            <p className="text-[11px] text-amber-800">
-                              修改任务名称或补充业务背景不会替换底层代码骨架、接口约定与验收脚本。
-                            </p>
-                          </div>
-                        )}
                       </div>
 
                       <div>
