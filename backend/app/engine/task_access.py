@@ -32,5 +32,8 @@ def visible_lab_ids(user):
     with db_session() as conn:
         ids = {r[0] for r in conn.execute(f"SELECT t.lab_id FROM tasks t WHERE {clause}", params)}
         if user["role"] == "enterprise":
-            ids.update(r[0] for r in conn.execute("SELECT id FROM custom_labs WHERE created_by=?", (user["id"],)))
+            ids.update(r[0] for r in conn.execute(
+                "SELECT id FROM custom_labs WHERE created_by=? AND COALESCE(archived, 0)=0",
+                (user["id"],),
+            ))
     return ids

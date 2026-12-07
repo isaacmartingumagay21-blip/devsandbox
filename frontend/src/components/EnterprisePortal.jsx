@@ -18,6 +18,7 @@ import CertificateModal from "./CertificateModal";
 import { renderInlineCode } from "../utils/inlineCode";
 import WorkstationFlow from "./WorkstationFlow";
 import CustomLabWizard from "./CustomLabWizard";
+import { detectLabContractMismatch } from "../utils/taskContractGuard";
 import useAutoRefresh from "../utils/useAutoRefresh";
 import usePersistentDraft from "../utils/usePersistentDraft";
 import { userDraftKey, readDraft, writeDraft } from "../utils/draftStorage";
@@ -114,6 +115,7 @@ export default function EnterprisePortal({
     'from candidate import calc_tiered_order\n\nassert calc_tiered_order(100.0, 20.0) == 80.0, "正常满减计算错误"\nassert calc_tiered_order(10.0, 50.0) == 0.0, "存在负实付资损漏洞！优惠后不能低于 0"\ntry:\n    calc_tiered_order(-5.0, 0.0)\n    raise AssertionError("负数订单金额应抛出 ValueError")\nexcept ValueError:\n    pass\n'
   );
   const [savingLab, setSavingLab] = useState(false);
+  const [archivingLab, setArchivingLab] = useState(false);
   const [customLabError, setCustomLabError] = useState("");
 
   // Task Config state
@@ -240,6 +242,13 @@ export default function EnterprisePortal({
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isActive]);
+
+  // Reconcile persisted lab selection when labs update (e.g., after archiving a lab)
+  useEffect(() => {
+    if (labs.length > 0 && !labs.some((l) => l.id === selectedLabId)) {
+      setSelectedLabId(labs[0].id);
+    }
+  }, [labs, selectedLabId]);
 
   // Sync weights whenever lab changes
   const selectedLabDefaults = JSON.stringify(labs.find(lab => lab.id === selectedLabId)?.default_weights);
@@ -506,6 +515,27 @@ export default function EnterprisePortal({
     }
   };
 
+  const selectedLab = labs.find((l) => l.id === selectedLabId) || null;
+  const contractMismatch = detectLabContractMismatch(selectedLab, customTitle, customBrief);
+
+  const handleArchiveSelectedLab = async () => {
+    if (!selectedLab?.is_custom || archivingLab) return;
+    setArchivingLab(true);
+    try {
+      await api.archiveCustomLab(selectedLab.id, true);
+      const nextLab = labs.find((l) => l.id !== selectedLab.id);
+      if (nextLab) {
+        setSelectedLabId(nextLab.id);
+      }
+      await onLabCreated?.();
+      onShowToast?.(`已隐藏并归档自定义课题「${selectedLab.title}」，历史记录仍保留。`, "success");
+    } catch (err) {
+      onShowToast?.(err.message, "error");
+    } finally {
+      setArchivingLab(false);
+    }
+  };
+
   const weightSum = Object.values(weights).reduce((a, b) => a + Number(b || 0), 0);
   const selectedCustomFile = customProjectFiles.find((f) => f.path === activeCustomFile) || customProjectFiles[0];
   const updateCustomFile = (patch) => {
@@ -716,6 +746,57 @@ export default function EnterprisePortal({
                             </option>
                           ))}
                         </select>
+                        {selectedLab && (
+                          <div className="mt-2 space-y-1.5 rounded-lg border border-neutral-200 bg-neutral-50 p-3 text-xs text-neutral-700">
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <span className="inline-flex items-center gap-1.5 font-semibold text-neutral-900">
+                                <FileCode className="h-3.5 w-3.5 text-neutral-600" strokeWidth={1.6} />
+                                当前绑定课题契约核对
+                              </span>
+                              {selectedLab.is_custom && (
+                                <button
+                                  type="button"
+                                  onClick={handleArchiveSelectedLab}
+                                  disabled={archivingLab}
+                                  className="rounded border border-neutral-300 bg-white px-2 py-0.5 text-xs font-medium text-neutral-700 hover:bg-neutral-100 disabled:opacity-60"
+                                >
+                                  {archivingLab ? "归档中..." : "隐藏/归档此自定义课题"}
+                                </button>
+                              )}
+                            </div>
+                            <div className="text-neutral-700">
+                              <span className="font-medium text-neutral-900">{selectedLab.title}</span>
+                              {selectedLab.entry_file && (
+                                <span className="ml-2 font-mono text-neutral-600">
+                                  入口：{selectedLab.entry_file}
+                                </span>
+                              )}
+                            </div>
+                            {(selectedLab.interface_signatures?.length > 0 || selectedLab.required_symbols?.length > 0) && (
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                <span className="text-neutral-500">绑定接口：</span>
+                                {(selectedLab.interface_signatures?.length
+                                  ? selectedLab.interface_signatures
+                                  : selectedLab.required_symbols
+                                ).map((sig) => (
+                                  <code
+                                    key={sig}
+                                    className="rounded border border-neutral-200 bg-white px-1.5 py-0.5 font-mono text-neutral-900"
+                                  >
+                                    {sig}
+                                  </code>
+                                ))}
+                              </div>
+                            )}
+                            <p className="text-neutral-600 leading-relaxed">
+                              {(selectedLab.contract_notes || selectedLab.brief || "").slice(0, 120)}
+                              {(selectedLab.contract_notes || selectedLab.brief || "").length > 120 ? "…" : ""}
+                            </p>
+                            <p className="text-[11px] text-amber-800">
+                              修改任务名称或补充业务背景不会替换底层代码骨架、接口约定与验收脚本。
+                            </p>
+                          </div>
+                        )}
                       </div>
 
                       <div>
@@ -977,11 +1058,20 @@ export default function EnterprisePortal({
                   <legend className="px-1 text-xs font-medium text-neutral-700">训练能力标签（可选，未选则按场景关联）</legend>
                   <div className="flex flex-wrap gap-3 text-xs text-neutral-600">{[["requirements", "需求与设计"], ["implementation", "代码交付"], ["testing", "测试验证"], ["security", "安全合规"], ["concurrency", "并发可靠性"], ["explanation", "理解与表达"]].map(([id, name]) => <label key={id} className="inline-flex items-center gap-1"><input type="checkbox" checked={competencyTags.includes(id)} onChange={(e) => setCompetencyTags((old) => e.target.checked ? [...old, id] : old.filter((v) => v !== id))} />{name}</label>)}</div>
                 </fieldset>
+                {contractMismatch && (
+                  <div
+                    role="alert"
+                    className="mt-4 flex items-start gap-2 rounded-lg border border-red-300 bg-red-50 p-3 text-xs leading-relaxed text-red-800"
+                  >
+                    <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0 text-red-600" strokeWidth={1.8} />
+                    <span>{contractMismatch.message}</span>
+                  </div>
+                )}
                 <div className="mt-5 flex items-center justify-end gap-3 border-t border-neutral-200 pt-4">
                   <button
                     type="button"
                     onClick={handlePublishTask}
-                    disabled={creating || Math.abs(weightSum - 100) > 0.5}
+                    disabled={creating || Boolean(contractMismatch) || Math.abs(weightSum - 100) > 0.5}
                     className="inline-flex items-center gap-1.5 rounded-lg bg-neutral-900 px-5 py-2.5 text-xs font-semibold text-white transition-colors hover:bg-neutral-800 disabled:opacity-60"
                   >
                     <PlusCircle className="h-4 w-4" strokeWidth={1.6} />

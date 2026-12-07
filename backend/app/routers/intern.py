@@ -6,7 +6,14 @@ from typing import Dict, Optional
 from fastapi import APIRouter, Depends, HTTPException
 
 from app.config import ISOLATION_LABEL
-from app.data.labs import PROJECT_STATE_PIPELINES, get_all_labs_dict, get_lab_by_id, primary_file_path, workspace_files
+from app.data.labs import (
+    PROJECT_STATE_PIPELINES,
+    get_all_labs_dict,
+    get_lab_by_id,
+    lab_contract_summary,
+    primary_file_path,
+    workspace_files,
+)
 from app.database import db_session, new_id, utc_now_iso
 from app.engine.auth import get_current_user, require_intern
 from app.engine.task_access import require_task_access, visible_lab_ids
@@ -62,8 +69,11 @@ def list_labs(current_user: Dict = Depends(get_current_user)) -> Dict:
     labs_out = []
     visible = visible_lab_ids(current_user)
     for lab in get_all_labs_dict().values():
+        if lab.get("archived"):
+            continue
         if lab.get("is_custom") and lab["id"] not in visible:
             continue
+        summary = lab_contract_summary(lab)
         labs_out.append(
             {
                 "id": lab["id"],
@@ -76,6 +86,11 @@ def list_labs(current_user: Dict = Depends(get_current_user)) -> Dict:
                 "incident_logs": lab["incident_logs"],
                 "project_files": workspace_files(lab),
                 "is_custom": bool(lab.get("is_custom", False)),
+                "entry_file": summary["entry_file"],
+                "required_symbols": summary["required_symbols"],
+                "defined_symbols": summary["defined_symbols"],
+                "interface_signatures": summary["interface_signatures"],
+                "contract_notes": summary["contract_notes"],
             }
         )
     return {"labs": labs_out, "pipelines": PROJECT_STATE_PIPELINES}

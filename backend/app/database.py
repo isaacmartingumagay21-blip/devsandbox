@@ -264,6 +264,7 @@ CREATE TABLE IF NOT EXISTS custom_labs (
     reference_code TEXT NOT NULL DEFAULT '',
     required_symbols_json TEXT NOT NULL DEFAULT '[]',
     project_files_json TEXT NOT NULL DEFAULT '[]',
+    archived INTEGER NOT NULL DEFAULT 0,
     created_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_submissions_session ON submissions(session_id, round_no);
@@ -360,6 +361,8 @@ def _create_schema_and_seed(conn: sqlite3.Connection) -> None:
         conn.execute("ALTER TABLE custom_labs ADD COLUMN contract_notes TEXT NOT NULL DEFAULT ''")
     if "project_files_json" not in lab_cols:
         conn.execute("ALTER TABLE custom_labs ADD COLUMN project_files_json TEXT NOT NULL DEFAULT '[]'")
+    if "archived" not in lab_cols:
+        conn.execute("ALTER TABLE custom_labs ADD COLUMN archived INTEGER NOT NULL DEFAULT 0")
 
     if "project_files_json" not in sess_cols:
         conn.execute("ALTER TABLE sessions ADD COLUMN project_files_json TEXT NOT NULL DEFAULT '[]'")

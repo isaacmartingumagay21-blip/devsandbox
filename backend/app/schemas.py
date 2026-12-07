@@ -123,3 +123,7 @@ class CreateCustomLabRequest(BaseModel):
     contract_notes: str = Field(default="", max_length=5000)
     required_symbols: Optional[List[str]] = None
 
+
+class ArchiveCustomLabRequest(BaseModel):
+    archived: bool = True
+

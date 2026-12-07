@@ -1,5 +1,6 @@
 """Three Tri-State Golden Labs with adaptive dynamic pipelines and verified reference fixes."""
 
+import ast
 import json
 from typing import Dict, List, Optional
 
@@ -558,6 +559,46 @@ def workspace_files(lab: Dict, saved_files=None) -> List[Dict]:
     ]
 
 
+def lab_contract_summary(lab: Dict) -> Dict:
+    """Inspect a lab's files and metadata to summarize its bound interface contract."""
+    entry_file = primary_file_path(lab)
+    files = workspace_files(lab) or [{"path": entry_file, "content": lab.get("starter_code", "")}]
+    ordered_files = sorted(files, key=lambda f: (0 if f["path"] == entry_file else 1, f["path"]))
+
+    defined_symbols: List[str] = []
+    signatures_by_name: Dict[str, str] = {}
+    for file_item in ordered_files:
+        if not str(file_item.get("path", "")).endswith(".py"):
+            continue
+        try:
+            tree = ast.parse(file_item.get("content") or "")
+        except SyntaxError:
+            continue
+        for node in tree.body:
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and not node.name.startswith("_"):
+                if node.name not in defined_symbols:
+                    defined_symbols.append(node.name)
+                if node.name not in signatures_by_name:
+                    ret = f" -> {ast.unparse(node.returns)}" if node.returns else ""
+                    signatures_by_name[node.name] = f"{node.name}({ast.unparse(node.args)}){ret}"
+            elif isinstance(node, ast.ClassDef) and not node.name.startswith("_"):
+                if node.name not in defined_symbols:
+                    defined_symbols.append(node.name)
+                if node.name not in signatures_by_name:
+                    signatures_by_name[node.name] = f"class {node.name}"
+
+    required_symbols = list(lab.get("required_symbols") or [])
+    prioritized_names = list(dict.fromkeys([*required_symbols, *defined_symbols]))
+    interface_signatures = [signatures_by_name.get(name, name) for name in prioritized_names][:6]
+    return {
+        "entry_file": entry_file,
+        "required_symbols": required_symbols,
+        "defined_symbols": defined_symbols,
+        "interface_signatures": interface_signatures,
+        "contract_notes": str(lab.get("contract_notes") or ""),
+    }
+
+
 def _row_to_lab_dict(row: Dict) -> Dict:
     """Map a persisted custom_labs SQLite row into the standard GOLDEN_LABS contract."""
     pipe = PROJECT_STATE_PIPELINES.get(row["project_state"], PROJECT_STATE_PIPELINES["unstarted"])
@@ -587,18 +628,24 @@ def _row_to_lab_dict(row: Dict) -> Dict:
         "reference_code": row.get("reference_code") or "",
         "test_harness_code": row["test_harness_code"],
         "contract_notes": row.get("contract_notes", ""),
+        "archived": bool(row.get("archived", 0)),
         "is_custom": True,
     }
 
 
-def get_all_labs_dict() -> Dict[str, Dict]:
+def get_all_labs_dict(include_archived: bool = False) -> Dict[str, Dict]:
     """Return built-in GOLDEN_LABS merged with custom enterprise labs."""
     labs: Dict[str, Dict] = dict(GOLDEN_LABS)
     try:
         from app.database import db_session
 
+        query = (
+            "SELECT * FROM custom_labs ORDER BY created_at DESC"
+            if include_archived
+            else "SELECT * FROM custom_labs WHERE COALESCE(archived, 0) = 0 ORDER BY created_at DESC"
+        )
         with db_session() as conn:
-            rows = conn.execute("SELECT * FROM custom_labs ORDER BY created_at DESC").fetchall()
+            rows = conn.execute(query).fetchall()
         for r in rows:
             item = _row_to_lab_dict(dict(r))
             labs[item["id"]] = item

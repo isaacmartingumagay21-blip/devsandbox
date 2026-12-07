@@ -106,6 +106,11 @@ export const api = {
       method: "POST",
       body: JSON.stringify(payload),
     }),
+  archiveCustomLab: (labId, archived = true) =>
+    request(`/enterprise/labs/${labId}/archive`, {
+      method: "POST",
+      body: JSON.stringify({ archived }),
+    }),
   createTask: (payload) =>
     request("/enterprise/tasks", {
       method: "POST",

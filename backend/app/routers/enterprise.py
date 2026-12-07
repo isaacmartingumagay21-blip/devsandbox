@@ -28,8 +28,10 @@ from app.engine.memory_engine import (
 )
 from app.engine.sanitizer import sanitize_text
 from app.engine.scoring import generate_certificate_fingerprint, review_material_checks, current_delivery_report
+from app.engine.task_contract_guard import validate_task_lab_consistency
 from app.engine.zero_token_gate import run_zero_token_gate
 from app.schemas import (
+    ArchiveCustomLabRequest,
     CreateCustomLabRequest,
     CreateTaskRequest,
     MemoryQueryRequest,
@@ -191,9 +193,25 @@ def create_custom_lab(req: CreateCustomLabRequest, _user: Dict = Depends(require
     return {"lab": get_lab_by_id(lab_id)}
 
 
+@router.post("/labs/{lab_id}/archive")
+def archive_custom_lab(
+    lab_id: str,
+    req: ArchiveCustomLabRequest,
+    _user: Dict = Depends(require_enterprise),
+) -> Dict:
+    with db_session() as conn:
+        owner = conn.execute("SELECT created_by FROM custom_labs WHERE id=?", (lab_id,)).fetchone()
+        if not owner:
+            raise HTTPException(status_code=404, detail=f"未找到自定义课题: {lab_id}")
+        if owner[0] != _user["id"]:
+            raise HTTPException(status_code=403, detail="只能管理自己创建的自定义课题。")
+        conn.execute("UPDATE custom_labs SET archived=? WHERE id=?", (1 if req.archived else 0, lab_id))
+    return {"id": lab_id, "archived": bool(req.archived)}
+
+
 @router.get("/tasks")
 def list_tasks(_user: Dict = Depends(get_current_user)) -> Dict:
-    all_labs = get_all_labs_dict()
+    all_labs = get_all_labs_dict(include_archived=True)
     clause, params = task_filter(_user)
     with db_session() as conn:
         rows = conn.execute(f"SELECT t.* FROM tasks t WHERE {clause} ORDER BY t.created_at DESC", params).fetchall()
@@ -221,6 +239,10 @@ def create_task(req: CreateTaskRequest, _user: Dict = Depends(require_enterprise
             owner = conn.execute("SELECT created_by FROM custom_labs WHERE id=?", (lab["id"],)).fetchone()
         if not owner or owner[0] != _user["id"]:
             raise HTTPException(status_code=403, detail="只能使用自己创建的自定义课题。")
+    try:
+        validate_task_lab_consistency(lab, req.title or "", req.custom_brief or "")
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
     baseline = INDUSTRY_BASELINES.get(req.baseline_id, INDUSTRY_BASELINES["anti_loss"])
 
     stages = lab["pipeline_stages"]
