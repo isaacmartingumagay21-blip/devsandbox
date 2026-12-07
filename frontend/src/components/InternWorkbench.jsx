@@ -127,6 +127,7 @@ export default function InternWorkbench({
   const [qaStarted, setQaStarted] = useState(false);
   const [qaElapsedMap, setQaElapsedMap] = useState({});
   const [qaTimedOutMap, setQaTimedOutMap] = useState({});
+  const qaClockRef = useRef(null);
 
   const [certOpen, setCertOpen] = useState(false);
   const [drawerTabReq, setDrawerTabReq] = useState(null);
@@ -176,21 +177,25 @@ export default function InternWorkbench({
     }
   }, [session?.messages?.length]);
 
-  // 90s per-question countdown timer for targeted Q&A
+  // Each question keeps its own elapsed time across back/forward navigation.
+  // Use a monotonic clock so switching within a timer tick cannot reset time.
   useEffect(() => {
-    if (!qaStarted || qaQuestions.length === 0) return;
-    if (qaSecondsLeft <= 0) {
-      const q = qaQuestions[qaActiveIdx];
-      if (q) {
-        setQaTimedOutMap((prev) => ({ ...prev, [q.id]: true }));
-      }
-      return;
-    }
-    const timer = setInterval(() => {
-      setQaSecondsLeft((s) => Math.max(0, s - 1));
-    }, 1000);
-    return () => clearInterval(timer);
-  }, [qaStarted, qaSecondsLeft, qaActiveIdx, qaQuestions]);
+    const q = qaQuestions[qaActiveIdx];
+    if (!qaStarted || !q || loadingQA) return;
+    const clock = { id: q.id, elapsed: qaElapsedMap[q.id] || 0, startedAt: performance.now() };
+    qaClockRef.current = clock;
+    const tick = () => {
+      const used = clock.elapsed + (performance.now() - clock.startedAt) / 1000;
+      setQaSecondsLeft(Math.max(0, Math.ceil(90 - used)));
+      if (used >= 90) setQaTimedOutMap((prev) => prev[q.id] ? prev : { ...prev, [q.id]: true });
+    };
+    tick();
+    const timer = setInterval(tick, 250);
+    return () => {
+      clearInterval(timer);
+      if (qaClockRef.current === clock) qaClockRef.current = null;
+    };
+  }, [qaStarted, qaActiveIdx, qaQuestions, loadingQA]);
 
   // Honest elapsed-time timers
   useEffect(() => {
@@ -233,6 +238,8 @@ export default function InternWorkbench({
     setInternName(data.intern_name || currentUser?.display_name || "李同学");
     onSelectTaskId?.(data.task_id);
     setQaStarted(false);
+    setQaActiveIdx(0);
+    setQaSecondsLeft(90);
     setQaAnswers({});
     setQaElapsedMap({});
     setQaTimedOutMap({});
@@ -397,6 +404,9 @@ export default function InternWorkbench({
       setQaQuestions(res.questions || []);
       setQaActiveIdx(0);
       setQaSecondsLeft(90);
+      setQaAnswers({});
+      setQaElapsedMap({});
+      setQaTimedOutMap({});
       setQaStarted(true);
       setSession((prev) => ({ ...prev, telemetry: res.telemetry }));
     } catch (err) {
@@ -406,25 +416,36 @@ export default function InternWorkbench({
     }
   };
 
-  const handleNextOrSubmitQA = async () => {
+  const recordCurrentQATime = () => {
     const q = qaQuestions[qaActiveIdx];
-    const used = 90 - qaSecondsLeft;
+    const clock = qaClockRef.current;
+    const used = Math.min(90, clock?.id === q.id
+      ? clock.elapsed + (performance.now() - clock.startedAt) / 1000
+      : qaElapsedMap[q.id] || 0);
     const nextElapsed = { ...qaElapsedMap, [q.id]: used };
     setQaElapsedMap(nextElapsed);
+    if (used >= 90) setQaTimedOutMap((prev) => ({ ...prev, [q.id]: true }));
+    return nextElapsed;
+  };
 
-    if (qaActiveIdx < qaQuestions.length - 1) {
-      setQaActiveIdx((i) => i + 1);
-      setQaSecondsLeft(90);
-      return;
-    }
+  const handleNavigateQA = (index) => {
+    if (loadingQA || index < 0 || index >= qaQuestions.length || index === qaActiveIdx) return;
+    const elapsed = recordCurrentQATime();
+    setQaActiveIdx(index);
+    setQaSecondsLeft(Math.max(0, Math.ceil(90 - (elapsed[qaQuestions[index].id] || 0))));
+  };
 
+  const handleNextOrSubmitQA = async () => {
+    if (loadingQA || !qaQuestions[qaActiveIdx]) return;
+    if (qaActiveIdx < qaQuestions.length - 1) return handleNavigateQA(qaActiveIdx + 1);
+    const nextElapsed = recordCurrentQATime();
     setLoadingQA(true);
     try {
       const payload = qaQuestions.map((item) => ({
         id: item.id,
         answer: qaAnswers[item.id] || "",
-        elapsed_sec: nextElapsed[item.id] ?? 0,
-        timed_out: Boolean(qaTimedOutMap[item.id]),
+        elapsed_sec: Math.min(90, Math.ceil(nextElapsed[item.id] ?? 0)),
+        timed_out: Boolean(qaTimedOutMap[item.id] || nextElapsed[item.id] >= 90),
       }));
       const updated = await api.submitTargetedQA(session.session_id, payload, pasteCount);
       setSession(updated);
@@ -1539,6 +1560,7 @@ export default function InternWorkbench({
 
                 <textarea
                   rows={5}
+                  disabled={loadingQA}
                   value={qaAnswers[qaQuestions[qaActiveIdx].id] || ""}
                   onChange={(e) =>
                     setQaAnswers((prev) => ({
@@ -1551,18 +1573,30 @@ export default function InternWorkbench({
                   className="w-full rounded-lg border border-neutral-300 p-3 text-xs focus:border-neutral-900 focus:outline-none"
                 />
 
-                <button
-                  type="button"
-                  onClick={handleNextOrSubmitQA}
-                  disabled={loadingQA}
-                  className="w-full rounded-lg bg-neutral-900 px-4 py-2.5 text-xs font-medium text-white transition-colors hover:bg-neutral-800"
-                >
-                  {loadingQA
-                    ? `正在评估并生成凭证（已耗时 ${elapsedQASec}s）...`
-                    : qaActiveIdx < qaQuestions.length - 1
-                    ? "下一题 →"
-                    : "提交终审答辩并生成能力凭证"}
-                </button>
+                <p className="text-neutral-500">提交前可返回检查和修改答案；每题独立计时，切换后保留已用时间。</p>
+                <div className="flex flex-wrap gap-3">
+                  <button
+                    type="button"
+                    onClick={() => handleNavigateQA(qaActiveIdx - 1)}
+                    disabled={loadingQA || qaActiveIdx === 0}
+                    className="inline-flex items-center justify-center gap-1 rounded-lg border border-neutral-300 bg-white px-4 py-2.5 text-xs font-medium text-neutral-700 transition-colors hover:bg-neutral-50 disabled:cursor-not-allowed disabled:opacity-40"
+                  >
+                    <ArrowLeft className="h-3.5 w-3.5" strokeWidth={1.6} />
+                    上一题
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleNextOrSubmitQA}
+                    disabled={loadingQA}
+                    className="min-w-0 flex-1 rounded-lg bg-neutral-900 px-4 py-2.5 text-xs font-medium text-white transition-colors hover:bg-neutral-800 disabled:cursor-not-allowed disabled:opacity-60"
+                  >
+                    {loadingQA
+                      ? `正在评估并生成凭证（已耗时 ${elapsedQASec}s）...`
+                      : qaActiveIdx < qaQuestions.length - 1
+                      ? "下一题 →"
+                      : "提交终审答辩并生成能力凭证"}
+                  </button>
+                </div>
               </div>
             )}
 
