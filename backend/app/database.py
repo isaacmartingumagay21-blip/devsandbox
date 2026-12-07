@@ -207,7 +207,7 @@ CREATE TABLE IF NOT EXISTS sessions (
     hint_level_used INTEGER NOT NULL DEFAULT 0,
     paste_events_count INTEGER NOT NULL DEFAULT 0,
     qa_questions_json TEXT NOT NULL DEFAULT '[]',
-    qa_answers_json TEXT NOT NULL DEFAULT '[]',
+    qa_answers_json TEXT NOT NULL DEFAULT '{}',
     stage_deliverables_json TEXT NOT NULL DEFAULT '{}',
     total_tokens INTEGER NOT NULL DEFAULT 0,
     cache_hit_tokens INTEGER NOT NULL DEFAULT 0,

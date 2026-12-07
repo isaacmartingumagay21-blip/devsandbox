@@ -187,6 +187,7 @@ def _serialize_session(bundle: Dict) -> Dict:
             if f["path"] == primary_file_path(lab):
                 f["content"] = row["current_code"]
     current_code = project_files[0]["content"] if project_files else row["current_code"]
+    qa_evaluation = json.loads(row["qa_answers_json"] or "{}")
     return {
         "session_id": row["id"],
         "task_id": row["task_id"],
@@ -208,7 +209,7 @@ def _serialize_session(bundle: Dict) -> Dict:
         "hint_level_used": row["hint_level_used"],
         "paste_events_count": row["paste_events_count"],
         "qa_questions": json.loads(row["qa_questions_json"] or "[]"),
-        "qa_evaluation": json.loads(row["qa_answers_json"] or "{}"),
+        "qa_evaluation": qa_evaluation if isinstance(qa_evaluation, dict) else {},
         "stage_deliverables": json.loads(row.get("stage_deliverables_json") or "{}"),
         "weights": json.loads(row["weights_json"]),
         "redlines": json.loads(row["redlines_json"]),

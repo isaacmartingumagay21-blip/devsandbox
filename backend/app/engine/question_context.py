@@ -24,9 +24,17 @@ def question_context(bundle):
         previous_questions.extend(q.get("question", "")[:500] for q in json.loads(past_row["qa_questions_json"] or "[]"))
         evaluations.append(json.loads(past_row["qa_answers_json"] or "{}"))
     for evaluation in evaluations:
-        pairs = {q["id"]: q for q in evaluation.get("qa_pairs", [])}
+        # Older/unanswered sessions store [] (or null), not a scored object.
+        if not isinstance(evaluation, dict):
+            continue
+        raw_pairs = evaluation.get("qa_pairs")
+        pairs = {q["id"]: q for q in (raw_pairs if isinstance(raw_pairs, list) else [])
+                 if isinstance(q, dict) and q.get("id")}
         previous_questions.extend(q.get("question", "")[:500] for q in pairs.values() if q.get("question"))
-        for item in evaluation.get("item_scores", []):
+        raw_scores = evaluation.get("item_scores")
+        for item in (raw_scores if isinstance(raw_scores, list) else []):
+            if not isinstance(item, dict):
+                continue
             try:
                 score = float(item.get("score", 100))
             except (ValueError, TypeError):

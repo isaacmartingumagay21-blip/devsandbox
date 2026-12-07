@@ -1,5 +1,6 @@
 """Core-topic selection, evidence adaptation and question-set version binding."""
 import json
+import pytest
 from copy import deepcopy
 from app.data.labs import GOLDEN_LABS
 from app.engine import agents
@@ -7,6 +8,26 @@ from app.engine.question_planner import build_question_plan, fallback_questions,
 from app.engine.question_context import question_context
 from test_quality_workflow import roles
 from test_assessment_policy import setup_custom, CODE, fake_model
+from app.database import db_session
+
+
+@pytest.mark.parametrize('historical_value', [[], None, {'qa_pairs': None, 'item_scores': None}])
+def test_generate_questions_with_unanswered_or_legacy_sibling_sessions(roles, historical_value):
+    c, student, _, _, current, url = setup_custom(roles)
+    for _ in range(2):
+        sibling = c.post('/api/intern/sessions', headers=student, json={'task_id': current['task_id']})
+        assert sibling.status_code == 200
+        sid = sibling.json()['session_id']
+        with db_session() as conn:
+            conn.execute('UPDATE sessions SET qa_answers_json=? WHERE id=?', (json.dumps(historical_value), sid))
+        if not isinstance(historical_value, dict):
+            assert c.get('/api/intern/sessions/'+sid, headers=student).json()['qa_evaluation'] == {}
+    submitted = c.post(url+'/submit', headers=student, json={'code': CODE})
+    assert submitted.status_code == 200 and submitted.json()['latest_submission']['sandbox_passed']
+    generated = c.post(url+'/targeted-qa/generate', headers=student)
+    assert generated.status_code == 200, generated.text
+    assert len(generated.json()['questions']) == 2
+    assert c.post(url+'/targeted-qa/generate', headers=student).json()['questions'] == generated.json()['questions']
 
 
 MONEY = {
