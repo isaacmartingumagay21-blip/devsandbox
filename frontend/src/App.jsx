@@ -40,8 +40,13 @@ export default function App() {
 
   useEffect(() => {
     const expired = () => { setUser(null); setTasks([]); setLabs([]); setSelectedTaskId(""); setSnapshotMode(false); };
+    const draftFailed = () => showToast("浏览器未能保存草稿，请先保留文本并检查浏览器存储权限或剩余空间。", "error");
     window.addEventListener("devsandbox-auth-expired", expired);
-    return () => window.removeEventListener("devsandbox-auth-expired", expired);
+    window.addEventListener("devsandbox-draft-save-failed", draftFailed);
+    return () => {
+      window.removeEventListener("devsandbox-auth-expired", expired);
+      window.removeEventListener("devsandbox-draft-save-failed", draftFailed);
+    };
   }, []);
 
   const showToast = (msg, type = "info") => {
@@ -290,6 +295,8 @@ export default function App() {
           <>
             <div className={activeTab === "enterprise" ? "block" : "hidden"}>
               <EnterprisePortal
+                key={user.id}
+                currentUser={user}
                 labs={labs}
                 isActive={activeTab === "enterprise"}
                 onTaskCreatedAndLaunch={handleTaskCreated}

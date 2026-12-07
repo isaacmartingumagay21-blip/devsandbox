@@ -19,6 +19,8 @@ import { renderInlineCode } from "../utils/inlineCode";
 import WorkstationFlow from "./WorkstationFlow";
 import CustomLabWizard from "./CustomLabWizard";
 import useAutoRefresh from "../utils/useAutoRefresh";
+import usePersistentDraft from "../utils/usePersistentDraft";
+import { userDraftKey, readDraft, writeDraft } from "../utils/draftStorage";
 
 function cleanBadgeText(str) {
   return String(str || "")
@@ -76,14 +78,17 @@ function renderUnifiedDiff(diffText) {
 }
 
 export default function EnterprisePortal({
+  currentUser,
   labs,
   isActive,
   onTaskCreatedAndLaunch,
   onLabCreated,
   onShowToast,
 }) {
+  const useFormDraft = (field, initial) => usePersistentDraft(userDraftKey(currentUser, `enterprise:${field}`), initial);
+  const weightsRestoredRef = useRef(false);
   const [subTab, setSubTab] = useState("publish"); // publish | review | norms
-  const [publishMode, setPublishMode] = useState("template"); // template | custom_lab
+  const [publishMode, setPublishMode] = useFormDraft("publishMode", "template"); // template | custom_lab
   const [showAcceptanceSettings, setShowAcceptanceSettings] = useState(false);
   const [showAddNorm, setShowAddNorm] = useState(false);
   const [knowledgeSearch, setKnowledgeSearch] = useState("");
@@ -92,37 +97,37 @@ export default function EnterprisePortal({
   const [norms, setNorms] = useState([]);
 
   // Custom project lab authoring state
-  const [customContractNotes, setCustomContractNotes] = useState("");
-  const [customLabTitle, setCustomLabTitle] = useState("");
-  const [customLabState, setCustomLabState] = useState("unstarted");
-  const [customLabBrief, setCustomLabBrief] = useState("");
-  const [customLabLogs, setCustomLabLogs] = useState("");
-  const [customLabStarter, setCustomLabStarter] = useState(
+  const [customContractNotes, setCustomContractNotes] = useFormDraft("customContractNotes", "");
+  const [customLabTitle, setCustomLabTitle] = useFormDraft("customLabTitle", "");
+  const [customLabState, setCustomLabState] = useFormDraft("customLabState", "unstarted");
+  const [customLabBrief, setCustomLabBrief] = useFormDraft("customLabBrief", "");
+  const [customLabLogs, setCustomLabLogs] = useFormDraft("customLabLogs", "");
+  const [customLabStarter, setCustomLabStarter] = useFormDraft("customLabStarter",
     'def calc_tiered_order(amount: float, coupon_off: float) -> float:\n    """计算优惠后实付金额，禁止出现负数资损与非法入参。"""\n    # TODO: 补充非法入参拦截与最低 0.0 元兜底逻辑\n    return amount - coupon_off\n'
   );
-  const [customProjectFiles, setCustomProjectFiles] = useState([
+  const [customProjectFiles, setCustomProjectFiles] = useFormDraft("customProjectFiles", [
     { path: "candidate.py", editable: true, content: 'def calc_tiered_order(amount: float, coupon_off: float) -> float:\n    """计算优惠后实付金额，禁止出现负数资损与非法入参。"""\n    # TODO: 补充非法入参拦截与最低 0.0 元兜底逻辑\n    return amount - coupon_off\n' },
     { path: "app/__init__.py", editable: false, content: "" },
   ]);
-  const [activeCustomFile, setActiveCustomFile] = useState("candidate.py");
-  const [customLabTests, setCustomLabTests] = useState(
+  const [activeCustomFile, setActiveCustomFile] = useFormDraft("activeCustomFile", "candidate.py");
+  const [customLabTests, setCustomLabTests] = useFormDraft("customLabTests",
     'from candidate import calc_tiered_order\n\nassert calc_tiered_order(100.0, 20.0) == 80.0, "正常满减计算错误"\nassert calc_tiered_order(10.0, 50.0) == 0.0, "存在负实付资损漏洞！优惠后不能低于 0"\ntry:\n    calc_tiered_order(-5.0, 0.0)\n    raise AssertionError("负数订单金额应抛出 ValueError")\nexcept ValueError:\n    pass\n'
   );
   const [savingLab, setSavingLab] = useState(false);
   const [customLabError, setCustomLabError] = useState("");
 
   // Task Config state
-  const [selectedBaselineId, setSelectedBaselineId] = useState("anti_loss");
-  const [selectedLabId, setSelectedLabId] = useState("lab_concurrency_hotfix");
-  const [mode, setMode] = useState("training");
-  const [visibility, setVisibility] = useState("invite");
-  const [customTitle, setCustomTitle] = useState("");
-  const [customBrief, setCustomBrief] = useState("");
-  const [weights, setWeights] = useState({});
-  const [redlines, setRedlines] = useState(["CWE-362", "CWE-89", "CWE-798"]);
-  const [budgetCny, setBudgetCny] = useState(1.0);
-  const [passScore, setPassScore] = useState(75);
-  const [competencyTags, setCompetencyTags] = useState([]);
+  const [selectedBaselineId, setSelectedBaselineId] = useFormDraft("selectedBaselineId", "anti_loss");
+  const [selectedLabId, setSelectedLabId] = useFormDraft("selectedLabId", "lab_concurrency_hotfix");
+  const [mode, setMode] = useFormDraft("mode", "training");
+  const [visibility, setVisibility] = useFormDraft("visibility", "invite");
+  const [customTitle, setCustomTitle] = useFormDraft("customTitle", "");
+  const [customBrief, setCustomBrief] = useFormDraft("customBrief", "");
+  const [weights, setWeights] = useFormDraft("weights", {});
+  const [redlines, setRedlines] = useFormDraft("redlines", ["CWE-362", "CWE-89", "CWE-798"]);
+  const [budgetCny, setBudgetCny] = useFormDraft("budgetCny", 1.0);
+  const [passScore, setPassScore] = useFormDraft("passScore", 75);
+  const [competencyTags, setCompetencyTags] = useFormDraft("competencyTags", []);
   const [creating, setCreating] = useState(false);
   const [lastCreatedTask, setLastCreatedTask] = useState(null);
 
@@ -174,6 +179,10 @@ export default function EnterprisePortal({
   const [certOpen, setCertOpen] = useState(false);
   const pollingViewRef = useRef(null);
   pollingViewRef.current = { selectedSessionId, publicationPreview, consolidatingSop };
+  useEffect(() => {
+    if (selectedSessionId && reportDetail?.session_id === selectedSessionId)
+      writeDraft(userDraftKey(currentUser, `review-note:${selectedSessionId}`), supervisorNote);
+  }, [selectedSessionId, reportDetail?.session_id, supervisorNote]);
 
   useAutoRefresh(async (isCurrent) => {
     const response = await api.getReports();
@@ -187,7 +196,9 @@ export default function EnterprisePortal({
       || pollingViewRef.current.publicationPreview || pollingViewRef.current.consolidatingSop) return;
     setSelectedSessionId(id);
     setReportDetail(detail);
-    setSupervisorNote(previous => previous === (reportDetail?.supervisor_note || "") ? detail.supervisor_note || "" : previous);
+    setSupervisorNote(previous => !selectedSessionId
+      ? readDraft(userDraftKey(currentUser, `review-note:${id}`), detail.supervisor_note || "")
+      : previous === (reportDetail?.supervisor_note || "") ? detail.supervisor_note || "" : previous);
   }, isActive);
 
   const loadMetadata = async () => {
@@ -236,6 +247,11 @@ export default function EnterprisePortal({
   useEffect(() => {
     const lab = labs.find((l) => l.id === selectedLabId);
     if (lab) {
+      if (!weightsRestoredRef.current && lab.pipeline_stages.every(stage => Object.hasOwn(weights, stage))) {
+        weightsRestoredRef.current = true;
+        return;
+      }
+      weightsRestoredRef.current = true;
       const wObj = {};
       lab.pipeline_stages.forEach((s, idx) => {
         wObj[s] = lab.default_weights[idx];
@@ -467,7 +483,7 @@ export default function EnterprisePortal({
     try {
       const detail = await api.getReportDetail(sessionId);
       setReportDetail(detail);
-      setSupervisorNote(detail.supervisor_note || "");
+      setSupervisorNote(readDraft(userDraftKey(currentUser, `review-note:${sessionId}`), detail.supervisor_note || ""));
     } catch (err) {
       onShowToast?.(err.message, "error");
     }

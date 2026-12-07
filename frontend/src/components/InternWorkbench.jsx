@@ -32,6 +32,7 @@ import WorkstationFlow from "./WorkstationFlow";
 import TrainingSupport from "./LearningCareerPanel";
 import { getStageWritingGuide, resolveStageDraft, stageDraftKey } from "../utils/stageWritingGuide";
 import useAutoRefresh from "../utils/useAutoRefresh";
+import { readDraft, writeDraft, userDraftKey } from "../utils/draftStorage";
 
 const SESSION_STORAGE_KEY = "devsandbox_active_session_id";
 
@@ -96,11 +97,13 @@ export default function InternWorkbench({
 
   // Per-stage deliverable editor state
   const [deliverableText, setDeliverableText] = useState("");
-  const deliverableDraftsRef = useRef(new Map());
+  const reportDraftKey = userDraftKey(currentUser, "stage-reports");
+  const deliverableDraftsRef = useRef(new Map(readDraft(reportDraftKey, [])));
   const updateDeliverableDraft = (value) => {
     const stage = session?.pipeline_stages?.[activeStageIdx];
     if (session?.session_id && stage) {
       deliverableDraftsRef.current.set(stageDraftKey(session.session_id, stage), value);
+      writeDraft(reportDraftKey, [...deliverableDraftsRef.current]);
     }
     setDeliverableText(value);
   };
@@ -136,6 +139,33 @@ export default function InternWorkbench({
   const chatEndRef = useRef(null);
   const gutterRef = useRef(null);
   const initializedRef = useRef(false);
+  const persistedEditorRef = useRef(null);
+
+  useEffect(() => {
+    if (!session?.session_id) return;
+    const elapsed = { ...qaElapsedMap };
+    const activeQuestion = qaQuestions[qaActiveIdx];
+    if (qaStarted && activeQuestion) elapsed[activeQuestion.id] = Math.max(elapsed[activeQuestion.id] || 0, 90 - qaSecondsLeft);
+    const saved = {
+      baseCode: session.current_code, round: session.latest_submission?.round_no || 0,
+      evaluation: JSON.stringify(session.qa_evaluation), code, workingFiles, activeFilePath,
+      activeStageIdx, viewMode, qaQuestions, qaAnswers, qaActiveIdx, qaStarted,
+      qaElapsedMap: elapsed, qaTimedOutMap, pasteCount,
+    };
+    const key = userDraftKey(currentUser, `editor:${session.session_id}`);
+    persistedEditorRef.current = { key, saved };
+    writeDraft(key, saved);
+    writeDraft(userDraftKey(currentUser, "last-session"), { id: session.session_id, viewMode });
+  }, [session, code, workingFiles, activeFilePath, activeStageIdx, viewMode, qaQuestions, qaAnswers, qaActiveIdx, qaStarted, qaSecondsLeft, qaElapsedMap, qaTimedOutMap, pasteCount]);
+
+  useEffect(() => {
+    const flush = () => {
+      const current = persistedEditorRef.current;
+      if (current) writeDraft(current.key, current.saved);
+    };
+    window.addEventListener("pagehide", flush);
+    return () => window.removeEventListener("pagehide", flush);
+  }, []);
 
   useAutoRefresh(async (isCurrent) => {
     const response = await api.getMySessions();
@@ -184,7 +214,10 @@ export default function InternWorkbench({
   useEffect(() => {
     if (initializedRef.current || tasks.length === 0 || snapshotMode) return;
     initializedRef.current = true;
-    loadMySessions();
+    loadMySessions().then(list => {
+      const saved = readDraft(userDraftKey(currentUser, "last-session"), {});
+      if (saved.viewMode === "stage" && list.some(item => item.session_id === saved.id)) handleLoadHistorySession(saved.id);
+    });
   }, [tasks.length, snapshotMode]);
 
 
@@ -248,25 +281,31 @@ export default function InternWorkbench({
   }, [loadingDeliverable]);
 
   const hydrateSession = (data, enterStage = true) => {
+    const draft = readDraft(userDraftKey(currentUser, `editor:${data.session_id}`), {});
+    const sameCode = draft.baseCode === data.current_code && draft.round === (data.latest_submission?.round_no || 0);
+    const sameQuestions = sameCode && draft.evaluation === JSON.stringify(data.qa_evaluation)
+      && JSON.stringify((draft.qaQuestions || []).map(q => q.id)) === JSON.stringify((data.qa_questions || []).map(q => q.id));
     setSession(data);
-    const files = data.project_files || [];
+    const files = sameCode && Array.isArray(draft.workingFiles) ? draft.workingFiles : data.project_files || [];
     const firstFile = files[0];
-    setCode(firstFile?.content ?? data.current_code ?? "");
-    setActiveFilePath(firstFile?.path || "candidate.py");
+    setCode(sameCode && typeof draft.code === "string" ? draft.code : firstFile?.content ?? data.current_code ?? "");
+    setActiveFilePath(sameCode && draft.activeFilePath ? draft.activeFilePath : firstFile?.path || "candidate.py");
     setWorkingFiles(files);
     setInternName(data.intern_name || currentUser?.display_name || "李同学");
     onSelectTaskId?.(data.task_id);
-    setQaStarted(false);
-    setQaActiveIdx(0);
-    setQaSecondsLeft(90);
-    setQaAnswers({});
-    setQaElapsedMap({});
-    setQaTimedOutMap({});
+    const restoredIndex = sameQuestions ? Math.min(draft.qaActiveIdx || 0, Math.max(0, (data.qa_questions || []).length - 1)) : 0;
+    const restoredElapsed = sameQuestions ? draft.qaElapsedMap || {} : {};
+    setQaStarted(Boolean(sameQuestions && draft.qaStarted));
+    setQaActiveIdx(restoredIndex);
+    setQaSecondsLeft(Math.max(0, Math.ceil(90 - (restoredElapsed[data.qa_questions?.[restoredIndex]?.id] || 0))));
+    setQaAnswers(sameQuestions ? draft.qaAnswers || {} : {});
+    setQaElapsedMap(restoredElapsed);
+    setQaTimedOutMap(sameQuestions ? draft.qaTimedOutMap || {} : {});
     setQaQuestions(data.qa_questions || []);
-    setPasteCount(0);
+    setPasteCount(sameCode ? draft.pasteCount || 0 : 0);
     if (enterStage) {
       const maxIdx = Math.max(0, (data.pipeline_stages || []).length - 1);
-      setActiveStageIdx(Math.min(maxIdx, Number(data.current_step_idx || 0)));
+      setActiveStageIdx(Math.min(maxIdx, Number(sameCode ? draft.activeStageIdx || 0 : data.current_step_idx || 0)));
       setViewMode("stage");
     }
   };
@@ -1118,6 +1157,7 @@ export default function InternWorkbench({
               <p className="mt-2 text-xs leading-relaxed text-neutral-600">
                 {writingGuide.description}
               </p>
+              <p className="mt-1 text-xs text-neutral-500">草稿自动保存在当前浏览器，刷新后可继续填写。</p>
 
               <textarea
                 rows={14}
