@@ -9,7 +9,7 @@ from conftest import complete_materials
 from app.main import app
 from app.database import db_session
 from app.data.labs import GOLDEN_LABS
-from app.engine.scoring import evaluate_delivery_gate
+from app.engine.scoring import evaluate_delivery_gate, required_report_stages
 from app.engine import agents, llm_router
 
 
@@ -124,6 +124,56 @@ def test_evidence_changes_revoke_approval_and_missing_materials_block_it(roles):
     amended = client.post(url + "/stage-deliverable", headers=student, json={"stage_name": "日志排障与根因定位", "content": "补充：事务、并发、回滚与参数边界；以当前版本的测试证据说明原子扣减。\n1. 验证库存与发放数。"}).json()
     assert amended["supervisor_decision"] == "pending"
     assert client.get(url + "/evidence-package", headers=student).json()["status"] == "draft"
+
+
+@pytest.mark.parametrize("mode", ["training", "exam"])
+def test_supervisor_return_can_be_reanswered_and_reviewed_without_resubmitting_code(roles, mode):
+    client, student, _, teacher, _ = roles
+    _, session, url = task_and_session(roles, mode=mode)
+    lab = GOLDEN_LABS["lab_concurrency_hotfix"]
+    submitted = client.post(url + "/submit", headers=student, json={"code": lab["reference_code"]})
+    assert submitted.status_code == 200 and submitted.json()["latest_submission"]["sandbox_passed"]
+    for stage in required_report_stages(lab["pipeline_stages"]):
+        response = client.post(url + "/stage-deliverable", headers=student, json={"stage_name": stage,
+            "content": "一、目标：定位并发领券时先查询后扣减的非原子窗口。\n二、修改：事务内加写锁，条件更新检查rowcount，失败回滚，唯一约束防止重复领取。\n三、验证：30个并发请求竞争10张库存，核对成功发放数和剩余库存，验证失败分支与异常边界。"})
+        assert response.status_code == 200, response.text
+    generated = client.post(url + "/targeted-qa/generate", headers=student).json()
+    questions = generated["questions"]
+    weak = client.post(url + "/targeted-qa/submit", headers=student,
+                       json={"answers": [{"id": q["id"], "answer": "111111"} for q in questions]}).json()
+    assert weak["qa_evaluation"]["understanding_score"] < 70
+    assert weak["latest_score"] >= weak["pass_score"]  # A high total cannot replace understanding.
+    assert not weak["latest_report"]["delivery_ready"]
+    review_url = f"/api/enterprise/reports/{session['session_id']}"
+    assert client.post(review_url + "/decision", headers=teacher, json={"decision": "approved"}).status_code == 409
+    note = "请解释并发扣减的输入、关键判断、失败回滚和独立验证结果，补强后重新提交。"
+    assert client.post(review_url + "/decision", headers=teacher,
+                       json={"decision": "rejected", "note": note}).status_code == 200
+    # Loading the retake is not a submission and must preserve the prior review.
+    retry = client.post(url + "/targeted-qa/generate", headers=student).json()
+    assert retry["questions"] == questions and retry["reused_current_set"]
+    before = client.get(url, headers=student).json()
+    assert before["supervisor_decision"] == "rejected" and before["supervisor_note"] == note
+    assert before["qa_evaluation"] == weak["qa_evaluation"]
+    improved = "事务获取写锁后执行条件原子扣减，rowcount为零表示库存不足并回滚；唯一索引阻止重复领取。以30请求竞争10张券验证成功数最多10、库存不为负，分别复核成功与失败路径。"
+    response = client.post(url + "/targeted-qa/submit", headers=student,
+                           json={"answers": [{"id": q["id"], "answer": improved, "elapsed_sec": 35} for q in questions]})
+    assert response.status_code == 200, response.text
+    repaired = response.json()
+    assert repaired["qa_evaluation"]["understanding_score"] >= 70
+    assert repaired["supervisor_decision"] == "pending"
+    assert repaired["latest_submission"]["round_no"] == weak["latest_submission"]["round_no"]
+    assert repaired["latest_report"]["delivery_ready"]
+    detail = client.get(review_url, headers=teacher).json()
+    assert detail["supervisor_decision"] == "pending"
+    assert all(pair["answer"] == improved for pair in detail["qa_evaluation"]["qa_pairs"])
+    events = repaired["workstations"]["events"]
+    scores = {event["payload"].get("score") for event in events if event["event_type"] == "understanding_reviewed"}
+    assert weak["qa_evaluation"]["understanding_score"] in scores
+    assert repaired["qa_evaluation"]["understanding_score"] in scores
+    assert any(event["payload"].get("decision") == "REJECTED" for event in events)
+    assert client.post(review_url + "/decision", headers=teacher, json={"decision": "approved"}).status_code == 200
+    assert client.get(url + "/evidence-package", headers=student).json()["status"] == "reviewed"
 
 
 def test_partial_tool_loop_failure_keeps_usage_and_counts_requests(roles, monkeypatch):

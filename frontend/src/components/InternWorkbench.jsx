@@ -128,6 +128,7 @@ export default function InternWorkbench({
   const [qaElapsedMap, setQaElapsedMap] = useState({});
   const [qaTimedOutMap, setQaTimedOutMap] = useState({});
   const qaClockRef = useRef(null);
+  const qaPanelRef = useRef(null);
 
   const [certOpen, setCertOpen] = useState(false);
   const [drawerTabReq, setDrawerTabReq] = useState(null);
@@ -371,6 +372,13 @@ export default function InternWorkbench({
       }));
       const updated = await api.submitCode(session.session_id, code, pasteCount, submittedFiles);
       setSession(updated);
+      setQaStarted(false);
+      setQaQuestions(updated.qa_questions || []);
+      setQaAnswers({});
+      setQaElapsedMap({});
+      setQaTimedOutMap({});
+      setQaActiveIdx(0);
+      setQaSecondsLeft(90);
       setPasteCount(0);
       loadMySessions();
 
@@ -404,7 +412,9 @@ export default function InternWorkbench({
       setQaQuestions(res.questions || []);
       setQaActiveIdx(0);
       setQaSecondsLeft(90);
-      setQaAnswers({});
+      const previousPairs = session.qa_evaluation?.qa_pairs;
+      const previousAnswers = new Map((Array.isArray(previousPairs) ? previousPairs : []).map(pair => [pair.id, pair.answer || ""]));
+      setQaAnswers(Object.fromEntries((res.questions || []).map(question => [question.id, previousAnswers.get(question.id) || ""])));
       setQaElapsedMap({});
       setQaTimedOutMap({});
       setQaStarted(true);
@@ -414,6 +424,14 @@ export default function InternWorkbench({
     } finally {
       setLoadingQA(false);
     }
+  };
+
+  const handleRetryQA = async () => {
+    const index = (session?.pipeline_stages || []).findIndex(stage => getStageKind(stage) === "qa");
+    if (index < 0 || loadingQA) return;
+    setActiveStageIdx(index);
+    requestAnimationFrame(() => qaPanelRef.current?.scrollIntoView({ behavior: "smooth", block: "start" }));
+    if (!qaStarted) await handleGenerateQA();
   };
 
   const recordCurrentQATime = () => {
@@ -452,7 +470,9 @@ export default function InternWorkbench({
       setQaStarted(false);
       setPasteCount(0);
       loadMySessions();
-      onShowToast?.("答辩复盘评估完成，已生成可信交付评估报告！", "success");
+      onShowToast?.(updated.latest_report?.delivery_ready
+        ? "答辩已提交，当前材料已达到复核要求，等待主管审核。"
+        : "答辩评估已保存，请按最新反馈继续补强；主管可查看本次结果。", updated.latest_report?.delivery_ready ? "success" : "info");
     } catch (err) {
       onShowToast?.(err.message, "error");
     } finally {
@@ -795,6 +815,12 @@ export default function InternWorkbench({
     return null;
   };
   const allStagesGraded = Boolean(session.assessment?.scoring_complete);
+  const qaScore = session.qa_evaluation?.understanding_score;
+  const qaReviewPairs = Array.isArray(session.qa_evaluation?.qa_pairs) ? session.qa_evaluation.qa_pairs : [];
+  const qaItemScores = Array.isArray(session.qa_evaluation?.item_scores) ? session.qa_evaluation.item_scores : [];
+  const canRetryQA = qaScore !== undefined && latestSub?.gate_passed && latestSub?.sandbox_passed
+    && session.supervisor_decision !== "approved" && (session.mode === "training" || session.supervisor_decision === "rejected");
+  const hasReturnHistory = session.workstations?.events?.some(event => event.event_type === "supervisor_review" && String(event.payload?.decision).toLowerCase() === "rejected");
 
   return (
     <div className="mx-auto max-w-[1560px] space-y-4 pb-8">
@@ -873,8 +899,20 @@ export default function InternWorkbench({
               主管评语：{session.supervisor_note}
             </span>
           )}
+          {session.supervisor_decision === "rejected" && <div className="w-full space-y-3 border-t border-red-100 pt-3 text-xs leading-6">
+            <p>{qaScore !== undefined && qaScore < 70
+              ? `优先补强代码理解追问：当前 ${qaScore} 分，需达到 70 分。按逐题反馈补充业务输入、关键判断或计算、预期结果及验证依据。`
+              : "按主管评语选择对应阶段修改。代码变更后重新运行检查，并完成当前版本追问；报告变更可在对应阶段重新提交。"}</p>
+            <div className="flex flex-wrap gap-2">
+              {canRetryQA && <button type="button" disabled={loadingQA} onClick={handleRetryQA} className="rounded-lg bg-blue-600 px-3 py-2 font-semibold text-white disabled:opacity-50">{qaStarted ? "继续补强答辩" : loadingQA ? "正在载入追问…" : "补强答辩并重新提交"}</button>}
+              {stages.map((stage, index) => ["coding", "deliverable"].includes(getStageKind(stage)) && <button key={stage} type="button" disabled={loadingQA} onClick={() => setActiveStageIdx(index)} className="rounded-lg border border-neutral-300 bg-white px-3 py-2 text-neutral-800 disabled:opacity-50">修改{stageLabel(stage)}</button>)}
+            </div>
+            <p>补强答案或阶段材料提交后，最新结果会更新到原工单，主管再次复核后决定是否通过。</p>
+          </div>}
         </div>
       )}
+
+      {session.supervisor_decision === "pending" && hasReturnHistory && <p role="status" className="rounded-xl border border-blue-200 bg-blue-50 px-4 py-3 text-xs leading-6 text-blue-900">{deliveryGate.delivery_ready ? "补强材料已重新提交，等待主管复核。" : "补强记录已更新，请继续完成检查与理解核验；主管可查看最新结果。"}</p>}
 
       {/* Horizontal Clickable Stage Stepper (Each Stage Has Its Own Page & Weight) */}
       <div className="rounded-xl border border-neutral-200 bg-white p-3">
@@ -1495,7 +1533,7 @@ export default function InternWorkbench({
       {currentStageKind === "qa" && (
         <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
           {/* Left: Targeted Q&A */}
-          <div className="rounded-xl border border-neutral-200 bg-white p-6 lg:col-span-8">
+          <div ref={qaPanelRef} className="rounded-xl border border-neutral-200 bg-white p-6 lg:col-span-8">
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-2">
                 <ShieldCheck className="h-4 w-4 text-neutral-600" strokeWidth={1.6} />
@@ -1542,6 +1580,7 @@ export default function InternWorkbench({
 
             {qaStarted && qaQuestions[qaActiveIdx] && (
               <div className="mt-4 space-y-3 text-xs">
+                {qaScore !== undefined && <p className="rounded-lg border border-blue-100 bg-blue-50 p-3 leading-6 text-blue-900">本次补强沿用当前代码的追问，已带入上次答案供修改。上次评分 {qaScore} 分保留至本次提交，新结果提交后由主管再次复核。</p>}
                 <div className="rounded-lg border border-neutral-200 bg-neutral-50 p-3.5">
                   <div className="mb-1 flex items-center justify-between font-medium text-neutral-700">
                     <span>
@@ -1594,7 +1633,7 @@ export default function InternWorkbench({
                       ? `正在评估并生成凭证（已耗时 ${elapsedQASec}s）...`
                       : qaActiveIdx < qaQuestions.length - 1
                       ? "下一题 →"
-                      : "提交终审答辩并生成能力凭证"}
+                      : qaScore !== undefined ? "提交补强答辩并重新送审" : "提交终审答辩并生成能力凭证"}
                   </button>
                 </div>
               </div>
@@ -1602,8 +1641,8 @@ export default function InternWorkbench({
 
             {session.qa_evaluation?.understanding_score !== undefined && !qaStarted && (
               <div className="mt-4 space-y-3">
-                <div className="rounded-lg border border-emerald-200 bg-emerald-50/70 p-4 text-xs">
-                  <div className="flex items-center justify-between font-semibold text-emerald-900">
+                <div className={`rounded-lg border p-4 text-xs ${qaScore >= 70 ? "border-emerald-200 bg-emerald-50/70" : "border-amber-200 bg-amber-50/70"}`}>
+                  <div className={`flex items-center justify-between font-semibold ${qaScore >= 70 ? "text-emerald-900" : "text-amber-900"}`}>
                     <span>原理核验评级：{session.qa_evaluation.verdict}</span>
                     <span className="font-mono text-lg tabular-nums">
                       {session.qa_evaluation.understanding_score} 分
@@ -1613,6 +1652,11 @@ export default function InternWorkbench({
                     {renderInlineCode(session.qa_evaluation.feedback)}
                   </p>
                 </div>
+                {qaReviewPairs.length > 0 && <details className="rounded-lg border border-neutral-200 p-3 text-xs leading-6"><summary className="cursor-pointer font-medium">查看逐题反馈与上次作答（{qaReviewPairs.length} 题）</summary><div className="mt-3 space-y-3">{qaReviewPairs.map((pair, index) => {
+                  const item = qaItemScores.find(score => score.id === pair.id);
+                  return <div key={pair.id} className="rounded-lg bg-neutral-50 p-3"><p className="font-medium">{index + 1}. {pair.question}</p><p className="mt-1 whitespace-pre-wrap text-neutral-600">上次作答：{pair.answer}</p><p className="mt-1 text-amber-900">{item?.score !== undefined ? `${item.score} 分 · ` : ""}{item?.comment || session.qa_evaluation.feedback}</p></div>;
+                })}</div></details>}
+                {canRetryQA && <div className="space-y-2 text-xs leading-6 text-neutral-600"><p>结合逐题反馈修改回答后再次提交，系统会重新核验理解并更新原工单的审核材料。</p><button type="button" disabled={loadingQA} onClick={handleRetryQA} className="w-full rounded-lg bg-blue-600 px-4 py-2.5 font-semibold text-white disabled:opacity-50">{loadingQA ? "正在载入追问…" : "补强答辩并重新提交"}</button></div>}
                 <button
                   type="button"
                   disabled={!allStagesGraded}
