@@ -13,6 +13,7 @@ import AuthPage from "./components/AuthPage";
 import InternWorkbench from "./components/InternWorkbench";
 import EnterprisePortal from "./components/EnterprisePortal";
 import RoiTelemetryView from "./components/RoiTelemetryView";
+import useAutoRefresh from "./utils/useAutoRefresh";
 
 export default function App() {
   const [user, setUser] = useState(null);
@@ -27,6 +28,21 @@ export default function App() {
   const [snapshotMode, setSnapshotMode] = useState(false);
   const [snapshotIdx, setSnapshotIdx] = useState(0);
   const [toast, setToast] = useState(null);
+
+  useAutoRefresh(async (isCurrent) => {
+    const [tk, lb] = await Promise.all([api.getTasks(), api.getLabs()]);
+    if (!isCurrent()) return;
+    const list = tk.tasks || [];
+    setTasks(previous => JSON.stringify(previous) === JSON.stringify(list) ? previous : list);
+    setLabs(previous => JSON.stringify(previous) === JSON.stringify(lb.labs || []) ? previous : lb.labs || []);
+    setSelectedTaskId(previous => list.some(task => task.id === previous) ? previous : list[0]?.id || "");
+  }, Boolean(user));
+
+  useEffect(() => {
+    const expired = () => { setUser(null); setTasks([]); setLabs([]); setSelectedTaskId(""); setSnapshotMode(false); };
+    window.addEventListener("devsandbox-auth-expired", expired);
+    return () => window.removeEventListener("devsandbox-auth-expired", expired);
+  }, []);
 
   const showToast = (msg, type = "info") => {
     setToast({ msg, type });
@@ -110,7 +126,7 @@ export default function App() {
     setTasks(tk.tasks || []);
     setSelectedTaskId(newTaskId);
     showToast(
-      `任务已发布成功（口令 ${inviteCode}）！请点击右上角「退出 / 切换身份」登录学生账号（student / 123456）进行实训答题。`,
+      `任务已发布（口令 ${inviteCode}）。可在另一个标签页登录学生账号领取；两个标签页可同时使用。`,
       "success"
     );
   };

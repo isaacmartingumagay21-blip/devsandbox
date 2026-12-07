@@ -2,16 +2,18 @@ const API_BASE = "/api";
 const AUTH_TOKEN_KEY = "devsandbox_auth_token";
 
 export function getStoredToken() {
-  return localStorage.getItem(AUTH_TOKEN_KEY) || "";
+  return sessionStorage.getItem(AUTH_TOKEN_KEY) || "";
 }
 
 export function setStoredToken(token) {
   if (token) {
-    localStorage.setItem(AUTH_TOKEN_KEY, token);
+    sessionStorage.setItem(AUTH_TOKEN_KEY, token);
+    localStorage.removeItem(AUTH_TOKEN_KEY);
   }
 }
 
 export function clearStoredToken() {
+  sessionStorage.removeItem(AUTH_TOKEN_KEY);
   localStorage.removeItem(AUTH_TOKEN_KEY);
 }
 
@@ -31,8 +33,9 @@ async function request(path, options = {}) {
   });
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
-    if (res.status === 401 && path !== "/auth/login" && path !== "/auth/register") {
+    if (res.status === 401 && token === getStoredToken() && path !== "/auth/login" && path !== "/auth/register") {
       clearStoredToken();
+      window.dispatchEvent(new Event("devsandbox-auth-expired"));
     }
     throw new Error(data.detail || `请求失败 (${res.status})`);
   }

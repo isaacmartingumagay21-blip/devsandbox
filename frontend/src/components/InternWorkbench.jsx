@@ -31,6 +31,7 @@ import { renderInlineCode } from "../utils/inlineCode";
 import WorkstationFlow from "./WorkstationFlow";
 import TrainingSupport from "./LearningCareerPanel";
 import { getStageWritingGuide, resolveStageDraft, stageDraftKey } from "../utils/stageWritingGuide";
+import useAutoRefresh from "../utils/useAutoRefresh";
 
 const SESSION_STORAGE_KEY = "devsandbox_active_session_id";
 
@@ -135,6 +136,23 @@ export default function InternWorkbench({
   const chatEndRef = useRef(null);
   const gutterRef = useRef(null);
   const initializedRef = useRef(false);
+
+  useAutoRefresh(async (isCurrent) => {
+    const response = await api.getMySessions();
+    if (!isCurrent()) return;
+    setMySessions(response.sessions || []);
+    if (!session?.session_id || loadingSubmit || loadingQA || loadingDeliverable) return;
+    const id = session.session_id;
+    const updated = await api.getSession(id);
+    if (!isCurrent()) return;
+    // Refresh the supervisor verdict without replacing code, reports or answer drafts.
+    setSession(previous => previous === session && previous?.session_id === id ? {
+      ...previous,
+      supervisor_decision: updated.supervisor_decision,
+      supervisor_note: updated.supervisor_note,
+      workstations: updated.workstations,
+    } : previous);
+  }, !snapshotMode && Boolean(currentUser));
 
   useEffect(() => {
     if (session?.session_id) {
@@ -723,6 +741,13 @@ export default function InternWorkbench({
         </div>
 
         {/* Dedicated 3: My Historical Sessions */}
+        {tasks.some(task => !task.id.startsWith("task_default_")) && <section className="rounded-xl border border-neutral-200 bg-white p-5">
+          <h3 className="mb-3 text-sm font-semibold">可参加的企业任务</h3>
+          <div className="grid gap-3 md:grid-cols-2">{tasks.filter(task => !task.id.startsWith("task_default_")).map(task => <article key={task.id} className="flex items-center justify-between gap-3 rounded-lg border border-neutral-200 p-3">
+            <div><h4 className="text-sm font-medium">{task.title}</h4><p className="mt-1 text-xs text-neutral-500">{task.mode === "exam" ? "正式考核" : "训练模式"} · {task.visibility === "public" ? "公开任务" : "已加入口令任务"}</p></div>
+            <button type="button" onClick={() => handleStartSession(task.id)} className="shrink-0 rounded-lg bg-blue-600 px-3 py-2 text-xs font-medium text-white">进入任务</button>
+          </article>)}</div>
+        </section>}
         <section className="rounded-xl border border-neutral-200 bg-white p-5">
           <div className="mb-3 flex items-center justify-between">
             <h3 className="text-sm font-semibold text-neutral-900">

@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import {
   Award,
   BookOpen,
@@ -18,6 +18,7 @@ import CertificateModal from "./CertificateModal";
 import { renderInlineCode } from "../utils/inlineCode";
 import WorkstationFlow from "./WorkstationFlow";
 import CustomLabWizard from "./CustomLabWizard";
+import useAutoRefresh from "../utils/useAutoRefresh";
 
 function cleanBadgeText(str) {
   return String(str || "")
@@ -171,6 +172,23 @@ export default function EnterprisePortal({
   const [reviewSection, setReviewSection] = useState("overview"); // overview | diff | qa | agents
   const [supervisorNote, setSupervisorNote] = useState("");
   const [certOpen, setCertOpen] = useState(false);
+  const pollingViewRef = useRef(null);
+  pollingViewRef.current = { selectedSessionId, publicationPreview, consolidatingSop };
+
+  useAutoRefresh(async (isCurrent) => {
+    const response = await api.getReports();
+    if (!isCurrent()) return;
+    const list = response.reports || [];
+    setReports(list);
+    const id = selectedSessionId || list[0]?.session_id;
+    if (!id || publicationPreview || consolidatingSop) return;
+    const detail = await api.getReportDetail(id);
+    if (!isCurrent() || pollingViewRef.current.selectedSessionId !== selectedSessionId
+      || pollingViewRef.current.publicationPreview || pollingViewRef.current.consolidatingSop) return;
+    setSelectedSessionId(id);
+    setReportDetail(detail);
+    setSupervisorNote(previous => previous === (reportDetail?.supervisor_note || "") ? detail.supervisor_note || "" : previous);
+  }, isActive);
 
   const loadMetadata = async () => {
     try {
@@ -213,6 +231,8 @@ export default function EnterprisePortal({
   }, [isActive]);
 
   // Sync weights whenever lab changes
+  const selectedLabDefaults = JSON.stringify(labs.find(lab => lab.id === selectedLabId)?.default_weights);
+  const selectedLabStages = JSON.stringify(labs.find(lab => lab.id === selectedLabId)?.pipeline_stages);
   useEffect(() => {
     const lab = labs.find((l) => l.id === selectedLabId);
     if (lab) {
@@ -222,7 +242,7 @@ export default function EnterprisePortal({
       });
       setWeights(wObj);
     }
-  }, [selectedLabId, labs]);
+  }, [selectedLabId, selectedLabDefaults, selectedLabStages]);
 
   const applyBaseline = (b) => {
     setSelectedBaselineId(b.id);
